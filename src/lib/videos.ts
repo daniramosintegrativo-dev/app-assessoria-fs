@@ -108,3 +108,12 @@ export async function enviarArquivo(
   }
 }
 
+
+// Duração para a tela: 905 -> "15:05"; 3725 -> "1:02:05".
+export function formatarDuracao(segundos: number): string {
+  const h = Math.floor(segundos / 3600)
+  const m = Math.floor((segundos % 3600) / 60)
+  const s = Math.floor(segundos % 60)
+  const dois = (n: number) => String(n).padStart(2, '0')
+  return h > 0 ? `${h}:${dois(m)}:${dois(s)}` : `${m}:${dois(s)}`
+}
