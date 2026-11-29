@@ -150,3 +150,17 @@ Para depois:
 - `senha_trocada()` poderia provar que a senha mudou (comparar hash). Hoje o impacto
   é baixo: com troca pendente, `e_aluno_ativo()` é falso e nenhum conteúdo é liberado.
 - Professor pode desativar outro professor (aceitável com um professor só).
+
+## Bunny Stream (vídeos, D3/D17) — configurado em 2026-11-29
+Duas bibliotecas (conta do e-mail da assessoria), região principal Frankfurt
+com réplica em São Paulo, sem "Codificação Premium" (paga):
+| Biblioteca | Video Library ID (público) | Para quê |
+|---|---|---|
+| `fisico-sagrado-aulas` | 821401 | Vídeos que o professor publica |
+| `fisico-sagrado-feedback` | (a anotar) | Vídeos dos alunos e respostas do professor |
+Segurança de cada biblioteca: Enable direct play DESLIGADO; Allowed domains =
+`app-fisico-sagrado.pages.dev`; Block direct url file access, Embed view token
+authentication e CDN token authentication LIGADOS.
+Segredos nas Edge Functions do Supabase (Edge Functions → Secrets), nunca no
+código: `BUNNY_AULAS_TOKEN_KEY`, `BUNNY_AULAS_API_KEY`,
+`BUNNY_FEEDBACK_TOKEN_KEY`, `BUNNY_FEEDBACK_API_KEY`.
