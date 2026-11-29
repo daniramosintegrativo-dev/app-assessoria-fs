@@ -1,6 +1,6 @@
 # Sua privacidade
 
-Texto mostrado ao aluno no primeiro acesso (versão 2026-10-28). É o mesmo de
+Texto mostrado ao aluno no primeiro acesso (versão 2026-11-30). É o mesmo de
 `src/telas/Privacidade.tsx`; ao mudar um, mude o outro e a versão (veja D16).
 Revisável por profissional de direito.
 
@@ -19,6 +19,8 @@ Só você e o professor. Os serviços que hospedam o app (Supabase e Cloudflare)
 ## Onde ficam
 No Supabase, com servidores em São Paulo. A Cloudflare entrega o app para abrir no seu celular.
 
+Os vídeos do app ficam no Bunny (bunny.net), que guarda e entrega os vídeos a partir da Alemanha, com cópias em São Paulo, Estados Unidos e Singapura. Ao assistir, o Bunny recebe dados técnicos de acesso (como endereço IP).
+
 ## Por quanto tempo
 Enquanto você for aluno. Quando você deixar de ser aluno, seus dados são apagados a pedido ou depois de 6 meses sem uso (a limpeza automática ainda está sendo implantada).
 
@@ -28,4 +30,4 @@ Você pode ver, corrigir e apagar seus dados e pedir a exclusão; sem os dados n
 ## Um pedido
 Não escreva dados de saúde (dores, lesões, remédios) nas anotações.
 
-Versão de 28 de outubro de 2026.
+Versão de 30 de novembro de 2026.

@@ -60,6 +60,12 @@ export default function Privacidade({ cliente, aoAceitar }: Props) {
         No Supabase, com servidores em São Paulo. A Cloudflare entrega o app para
         abrir no seu celular.
       </p>
+      <p>
+        Os vídeos do app ficam no Bunny (bunny.net), que guarda e entrega os
+        vídeos a partir da Alemanha, com cópias em São Paulo, Estados Unidos e
+        Singapura. Ao assistir, o Bunny recebe dados técnicos de acesso (como
+        endereço IP).
+      </p>
       <h2>Por quanto tempo</h2>
       <p>
         Enquanto você for aluno. Quando você deixar de ser aluno, seus dados são

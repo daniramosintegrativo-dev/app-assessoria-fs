@@ -21,7 +21,9 @@ create table public.videos (
   pronto boolean not null default false,
   duracao_segundos int check (duracao_segundos >= 0),
   criado_em timestamptz not null default now(),
-  atualizado_em timestamptz not null default now()
+  atualizado_em timestamptz not null default now(),
+  -- Só dá para publicar o que o Bunny já terminou de processar.
+  check (not publicado or pronto)
 );
 
 alter table public.videos enable row level security;

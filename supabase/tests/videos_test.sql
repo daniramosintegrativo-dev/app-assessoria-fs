@@ -10,11 +10,11 @@ insert into auth.users (id, email) values
   ('00000000-0000-0000-0000-0000000001f4', 'alunof4@teste');
 update public.perfis set papel = 'professor', ativo = true
   where id = '00000000-0000-0000-0000-0000000001f0';
-update public.perfis set ativo = true, privacidade_versao = '2026-10-28'
+update public.perfis set ativo = true, privacidade_versao = public.versao_privacidade_atual()
   where id = '00000000-0000-0000-0000-0000000001f1';
-update public.perfis set privacidade_versao = '2026-10-28'
+update public.perfis set privacidade_versao = public.versao_privacidade_atual()
   where id = '00000000-0000-0000-0000-0000000001f2';
-update public.perfis set ativo = true, precisa_trocar_senha = true, privacidade_versao = '2026-10-28'
+update public.perfis set ativo = true, precisa_trocar_senha = true, privacidade_versao = public.versao_privacidade_atual()
   where id = '00000000-0000-0000-0000-0000000001f3';
 update public.perfis set ativo = true
   where id = '00000000-0000-0000-0000-0000000001f4';
@@ -26,6 +26,10 @@ insert into public.videos (id, bunny_video_id, biblioteca, prateleira, titulo, p
   ('00000000-0000-0000-0000-0000000001a2', '10000000-0000-0000-0000-000000000002',
    'aulas', 'consciencia', 'Respiração', false, true);
 
+-- Ainda processando (pronto = false): não pode ser publicado.
+insert into public.videos (id, bunny_video_id, biblioteca, prateleira, titulo)
+  values ('00000000-0000-0000-0000-0000000001a4', gen_random_uuid(), 'aulas', 'treino', 'Processando');
+
 -- 1. RLS ligado.
 do $$ begin
   assert (select relrowsecurity from pg_class where oid = 'public.videos'::regclass),
@@ -36,7 +40,7 @@ end $$;
 set role authenticated;
 set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000001f0"}';
 do $$ begin
-  assert (select count(*) from public.videos) = 2, 'professor deveria ver os 2';
+  assert (select count(*) from public.videos) = 3, 'professor deveria ver os 3';
 end $$;
 update public.videos
   set titulo = 'Agachamento 2', descricao = 'nova', prateleira = 'consciencia', publicado = false
@@ -71,6 +75,16 @@ do $$ begin
     update public.videos set duracao_segundos = 5;
     raise exception 'não deveria mudar duracao_segundos';
   exception when insufficient_privilege then null;
+  end;
+end $$;
+
+-- 3b. Vídeo que ainda não está pronto não pode ser publicado.
+do $$ begin
+  begin
+    update public.videos set publicado = true
+      where id = '00000000-0000-0000-0000-0000000001a4';
+    raise exception 'não deveria publicar vídeo não pronto';
+  exception when check_violation then null;
   end;
 end $$;
 
@@ -198,7 +212,8 @@ end $$;
 
 -- Limpeza do que este teste semeou.
 delete from public.videos where id in
-  ('00000000-0000-0000-0000-0000000001a1', '00000000-0000-0000-0000-0000000001a2');
+  ('00000000-0000-0000-0000-0000000001a1', '00000000-0000-0000-0000-0000000001a2',
+   '00000000-0000-0000-0000-0000000001a4');
 delete from auth.users where id::text like '00000000-0000-0000-0000-0000000001f%';
 
 select 'OK: testes de videos passaram' as resultado;
