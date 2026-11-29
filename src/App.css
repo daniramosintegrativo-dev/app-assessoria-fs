@@ -347,3 +347,15 @@
   border: 0;
 }
 
+
+/* Vídeos do aluno: cada vídeo é um botão grande */
+.video-botao {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  padding: 12px;
+  text-align: left;
+  white-space: normal;
+}

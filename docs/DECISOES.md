@@ -145,3 +145,13 @@ meses ainda não existe (issue 18).
 O professor aprovou o Bunny Stream (mínimo US$ 1/mês; estimativa US$ 2 a 6/mês,
 total do app ~R$ 15 a 37/mês, dentro do teto de R$ 50 da D2). Prioridade mudou:
 os vídeos (issues 09 a 13) vêm antes da issue 08 (abdominais).
+
+## D18 — Vídeos do professor em duas prateleiras (2026-11-29)
+O professor publica vídeos em duas prateleiras: `treino` (treino/exercícios) e
+`consciencia` (consciência do movimento), sem níveis. O aluno ativo vê os
+publicados e assiste no player do Bunny dentro do app. O arquivo vai direto do
+celular ao Bunny por TUS (retomável, com porcentagem), com assinatura gerada no
+servidor: a chave do Bunny fica só na Edge Function `videos`. O link de vídeo
+assinado expira em 2 h e é pedido a cada abertura; quem pode ver é decidido
+pelo RLS da tabela `videos`. Só a função cria e apaga (junto com o Bunny).
+As issues 09, 10 e 11 foram feitas juntas (mesma estrutura) num só PR.
