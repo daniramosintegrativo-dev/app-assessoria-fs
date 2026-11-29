@@ -14,6 +14,8 @@ export function criarBunny(fetchFn: FetchFn, biblioteca: string, chaveApi: strin
         ...(corpo === undefined ? {} : { 'content-type': 'application/json' }),
       },
       body: corpo === undefined ? undefined : JSON.stringify(corpo),
+      // Sem resposta em 10 s, desiste (a função não fica presa).
+      signal: AbortSignal.timeout(10000),
     })
     return resposta
   }
@@ -28,11 +30,15 @@ export function criarBunny(fetchFn: FetchFn, biblioteca: string, chaveApi: strin
       return guid
     },
 
-    async obterVideo(id: string): Promise<{ status: unknown; length: unknown }> {
+    async obterVideo(id: string): Promise<{ status: unknown; length: unknown; storageSize: unknown }> {
       const r = await chamar(`/${id}`, 'GET')
       if (!r.ok) throw new Error('bunny')
-      const { status, length } = (await r.json()) as { status?: unknown; length?: unknown }
-      return { status, length }
+      const { status, length, storageSize } = (await r.json()) as {
+        status?: unknown
+        length?: unknown
+        storageSize?: unknown
+      }
+      return { status, length, storageSize }
     },
 
     // 404 = já não existe no Bunny: serve ao objetivo de apagar.

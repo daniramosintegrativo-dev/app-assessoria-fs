@@ -42,8 +42,13 @@ export const criarUpload = (
   dados: { titulo: string; descricao: string; prateleira: Prateleira },
 ) => chamarVideos<UploadAutorizado>(cliente, { acao: 'criar_upload', ...dados })
 
+// Ou o estado do vídeo, ou aviso de que o servidor o apagou (grande demais / falha).
+export type ResultadoStatus =
+  | { pronto: boolean; duracao_segundos: number | null; apagado?: undefined }
+  | { apagado: true; motivo: 'grande_demais' | 'falha' }
+
 export const atualizarStatus = (cliente: SupabaseClient, id: string) =>
-  chamarVideos<{ pronto: boolean; duracao_segundos: number | null; status: number }>(cliente, {
+  chamarVideos<ResultadoStatus>(cliente, {
     acao: 'atualizar_status',
     id,
   })
@@ -117,3 +122,18 @@ export function formatarDuracao(segundos: number): string {
   const dois = (n: number) => String(n).padStart(2, '0')
   return h > 0 ? `${h}:${dois(m)}:${dois(s)}` : `${m}:${dois(s)}`
 }
+
+// Mesmo limite do servidor: acima disso o vídeo é apagado.
+export const LIMITE_BYTES = 4 * 1024 ** 3
+
+// Mensagem de erro, ou null se o arquivo pode ser enviado.
+export function validarArquivo(arquivo: File): string | null {
+  if (!arquivo.type.startsWith('video/')) return 'Escolha um arquivo de vídeo.'
+  if (arquivo.size > LIMITE_BYTES) return 'O vídeo passa de 4 GB. Reduza o tamanho e tente de novo.'
+  return null
+}
+
+export const MOTIVO_APAGADO = {
+  grande_demais: 'O vídeo passa de 4 GB e foi removido. Reduza o tamanho e envie de novo.',
+  falha: 'O processamento do vídeo falhou e ele foi removido. Envie de novo.',
+} as const

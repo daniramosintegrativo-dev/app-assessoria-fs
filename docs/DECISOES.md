@@ -138,6 +138,9 @@ fonte só, `versao_privacidade_atual()`. Cada aceite entra em
 `aceitar_privacidade()`; aluno vê os próprios, professor vê todos.
 Base legal: execução do serviço de assessoria contratado (não consentimento
 livre); por isso o texto diz que sem os dados não é possível usar o app.
+Atualização (2026-11-30): versão 2026-11-30 inclui o Bunny (vídeos guardados na
+Alemanha, com cópias em São Paulo, EUA e Singapura; o Bunny recebe dados técnicos
+de acesso, como IP, ao assistir). Todo aluno aceita de novo.
 Pendências: revisão por profissional de direito; a limpeza automática de 6
 meses ainda não existe (issue 18).
 
@@ -155,3 +158,9 @@ servidor: a chave do Bunny fica só na Edge Function `videos`. O link de vídeo
 assinado expira em 2 h e é pedido a cada abertura; quem pode ver é decidido
 pelo RLS da tabela `videos`. Só a função cria e apaga (junto com o Bunny).
 As issues 09, 10 e 11 foram feitas juntas (mesma estrutura) num só PR.
+Revisão (2026-11-30): arquivo de vídeo até 4 GB (a tela recusa; o servidor apaga
+o que passar ou falhar); assinatura de upload vale 3 h; só se publica vídeo
+pronto (regra no banco); o player só embute endereço do Bunny. O aviso de
+privacidade passou a citar o Bunny (D16, versão 2026-11-30), porque o aluno
+envia dados de acesso ao assistir. Riscos aceitos e pendências (link já emitido
+vale até 2 h, CSP, vídeos órfãos) em `docs/SUPABASE.md`.

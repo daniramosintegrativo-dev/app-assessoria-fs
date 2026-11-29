@@ -145,6 +145,51 @@ describe('VideosProfessor: enviar', () => {
   })
 })
 
+describe('VideosProfessor: limites', () => {
+  async function enviarComArquivo(arquivo: File) {
+    const u = userEvent.setup({ applyAccept: false })
+    await u.type(screen.getByLabelText('Título'), 'Aula')
+    await u.upload(screen.getByLabelText('Arquivo de vídeo'), arquivo)
+    await u.click(screen.getByRole('button', { name: 'Enviar vídeo' }))
+  }
+
+  it('recusa arquivo que não é vídeo, sem chamar a função', async () => {
+    const enviar = vi.fn(async () => {})
+    const falso = abrir([], enviar)
+    await screen.findAllByText('Nenhum vídeo nesta prateleira.')
+    await enviarComArquivo(new File(['x'], 'a.pdf', { type: 'application/pdf' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Escolha um arquivo de vídeo.')
+    expect(falso.functions.invoke).not.toHaveBeenCalled()
+    expect(enviar).not.toHaveBeenCalled()
+  })
+
+  it('recusa vídeo acima de 4 GB, sem chamar a função', async () => {
+    const falso = abrir([])
+    await screen.findAllByText('Nenhum vídeo nesta prateleira.')
+    const grande = new File(['x'], 'g.mp4', { type: 'video/mp4' })
+    Object.defineProperty(grande, 'size', { value: 4 * 1024 ** 3 + 1 })
+    await enviarComArquivo(grande)
+    expect(await screen.findByRole('alert')).toHaveTextContent('passa de 4 GB')
+    expect(falso.functions.invoke).not.toHaveBeenCalled()
+  })
+
+  it('mostra o motivo quando o servidor apaga o vídeo (grande demais ou falha)', async () => {
+    abrir([{ ...processando }], vi.fn(async () => {}), {
+      atualizar_status: { data: { apagado: true, motivo: 'grande_demais' }, error: null },
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'Atualizar status' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('passa de 4 GB')
+  })
+
+  it('avisa quando o Bunny falhou ao processar', async () => {
+    abrir([{ ...processando }], vi.fn(async () => {}), {
+      atualizar_status: { data: { apagado: true, motivo: 'falha' }, error: null },
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'Atualizar status' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('falhou')
+  })
+})
+
 describe('VideosProfessor: gerenciar', () => {
   it('publica e oculta', async () => {
     const falso = abrir([{ ...oculto }])

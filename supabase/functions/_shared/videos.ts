@@ -10,6 +10,32 @@ export const BIBLIOTECAS = {
 
 export type Biblioteca = keyof typeof BIBLIOTECAS
 
+// Só chaves próprias (evita 'constructor', '__proto__' etc. vindos do banco).
+export const ehBiblioteca = (valor: unknown): valor is Biblioteca =>
+  typeof valor === 'string' && Object.hasOwn(BIBLIOTECAS, valor)
+
+// Prazos (segundos): assinatura de upload e link do player.
+export const PRAZO_UPLOAD = 3 * 60 * 60
+export const PRAZO_LINK = 2 * 60 * 60
+
+// Maior arquivo aceito (o mesmo limite vale na tela do professor).
+export const LIMITE_BYTES = 4 * 1024 ** 3
+
+export type Avaliacao =
+  | { apagar: false; pronto: boolean; duracao: number | null }
+  | { apagar: true; motivo: 'grande_demais' | 'falha' }
+
+// Decide o que fazer com o vídeo a partir do que o Bunny informa.
+// Status do Bunny: 5 = erro de processamento, 6 = falha no envio.
+export function avaliarStatus(info: { status: unknown; length: unknown; storageSize: unknown }): Avaliacao {
+  if (typeof info.storageSize === 'number' && info.storageSize > LIMITE_BYTES) {
+    return { apagar: true, motivo: 'grande_demais' }
+  }
+  if (info.status === 5 || info.status === 6) return { apagar: true, motivo: 'falha' }
+  const duracao = typeof info.length === 'number' && info.length >= 0 ? Math.round(info.length) : null
+  return { apagar: false, pronto: statusPronto(info.status), duracao }
+}
+
 export const PRATELEIRAS = ['treino', 'consciencia'] as const
 export type Prateleira = (typeof PRATELEIRAS)[number]
 

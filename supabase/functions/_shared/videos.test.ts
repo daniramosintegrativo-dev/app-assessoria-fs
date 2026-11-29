@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
   assinaturaUpload,
+  avaliarStatus,
   BIBLIOTECAS,
+  ehBiblioteca,
+  LIMITE_BYTES,
   lerPedido,
+  PRAZO_LINK,
+  PRAZO_UPLOAD,
   sha256Hex,
   statusPronto,
   urlAssistir,
@@ -99,6 +104,50 @@ describe('lerPedido', () => {
   it('recusa corpo que não é objeto e ação desconhecida', () => {
     for (const corpo of [null, 'x', 3, [], { acao: 'hackear' }, {}]) {
       expect(lerPedido(corpo).ok).toBe(false)
+    }
+  })
+})
+
+describe('prazos e limites', () => {
+  it('upload vale 3 h, link 2 h e o arquivo vai até 4 GB', () => {
+    expect(PRAZO_UPLOAD).toBe(3 * 3600)
+    expect(PRAZO_LINK).toBe(2 * 3600)
+    expect(LIMITE_BYTES).toBe(4 * 1024 ** 3)
+  })
+})
+
+describe('ehBiblioteca', () => {
+  it('só aceita chaves próprias de BIBLIOTECAS', () => {
+    expect(ehBiblioteca('aulas')).toBe(true)
+    for (const x of ['feedback', 'constructor', '__proto__', 'toString', 5, null]) {
+      expect(ehBiblioteca(x)).toBe(false)
+    }
+  })
+})
+
+describe('avaliarStatus', () => {
+  it('finalizado vira pronto, com a duração arredondada', () => {
+    expect(avaliarStatus({ status: 4, length: 900.4, storageSize: 1000 })).toEqual({
+      apagar: false, pronto: true, duracao: 900,
+    })
+  })
+
+  it('em processamento não é pronto e duração inválida vira null', () => {
+    expect(avaliarStatus({ status: 3, length: -1, storageSize: 10 })).toEqual({
+      apagar: false, pronto: false, duracao: null,
+    })
+  })
+
+  it('arquivo acima de 4 GB manda apagar', () => {
+    expect(avaliarStatus({ status: 2, length: 0, storageSize: LIMITE_BYTES + 1 })).toEqual({
+      apagar: true, motivo: 'grande_demais',
+    })
+    expect(avaliarStatus({ status: 2, length: 0, storageSize: LIMITE_BYTES }).apagar).toBe(false)
+  })
+
+  it('falha no Bunny (status 5 ou 6) manda apagar', () => {
+    for (const status of [5, 6]) {
+      expect(avaliarStatus({ status, length: 0, storageSize: 0 })).toEqual({ apagar: true, motivo: 'falha' })
     }
   })
 })

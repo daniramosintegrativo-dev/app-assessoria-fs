@@ -8,6 +8,8 @@ import {
   linkAssistir,
   listarVideos,
   salvarVideo,
+  LIMITE_BYTES,
+  validarArquivo,
   type EnvioTus,
   type UploadAutorizado,
 } from './videos'
@@ -103,5 +105,29 @@ describe('enviarArquivo', () => {
     }
     const r = await enviarArquivo(arquivo, 'A', upload, () => {}, tus)
     expect(r).toEqual({ ok: false, erro: 'O envio falhou. Confira a internet e tente de novo.' })
+  })
+})
+
+describe('validarArquivo', () => {
+  const arquivo = (tipo: string, tamanho: number) => {
+    const f = new File(['x'], 'a', { type: tipo })
+    Object.defineProperty(f, 'size', { value: tamanho })
+    return f
+  }
+
+  it('aceita vídeo até 4 GB', () => {
+    expect(LIMITE_BYTES).toBe(4 * 1024 ** 3)
+    expect(validarArquivo(arquivo('video/mp4', LIMITE_BYTES))).toBeNull()
+  })
+
+  it('recusa o que não é vídeo', () => {
+    expect(validarArquivo(arquivo('image/png', 10))).toBe('Escolha um arquivo de vídeo.')
+    expect(validarArquivo(arquivo('', 10))).toBe('Escolha um arquivo de vídeo.')
+  })
+
+  it('recusa vídeo acima de 4 GB', () => {
+    expect(validarArquivo(arquivo('video/mp4', LIMITE_BYTES + 1))).toBe(
+      'O vídeo passa de 4 GB. Reduza o tamanho e tente de novo.',
+    )
   })
 })

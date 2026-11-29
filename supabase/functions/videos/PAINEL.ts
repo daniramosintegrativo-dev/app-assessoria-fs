@@ -19,6 +19,8 @@ function criarBunny(fetchFn: FetchFn, biblioteca: string, chaveApi: string) {
         ...(corpo === undefined ? {} : { 'content-type': 'application/json' }),
       },
       body: corpo === undefined ? undefined : JSON.stringify(corpo),
+      // Sem resposta em 10 s, desiste (a função não fica presa).
+      signal: AbortSignal.timeout(10000),
     })
     return resposta
   }
@@ -33,11 +35,15 @@ function criarBunny(fetchFn: FetchFn, biblioteca: string, chaveApi: string) {
       return guid
     },
 
-    async obterVideo(id: string): Promise<{ status: unknown; length: unknown }> {
+    async obterVideo(id: string): Promise<{ status: unknown; length: unknown; storageSize: unknown }> {
       const r = await chamar(`/${id}`, 'GET')
       if (!r.ok) throw new Error('bunny')
-      const { status, length } = (await r.json()) as { status?: unknown; length?: unknown }
-      return { status, length }
+      const { status, length, storageSize } = (await r.json()) as {
+        status?: unknown
+        length?: unknown
+        storageSize?: unknown
+      }
+      return { status, length, storageSize }
     },
 
     // 404 = já não existe no Bunny: serve ao objetivo de apagar.
@@ -60,6 +66,32 @@ const BIBLIOTECAS = {
 } as const
 
 type Biblioteca = keyof typeof BIBLIOTECAS
+
+// Só chaves próprias (evita 'constructor', '__proto__' etc. vindos do banco).
+const ehBiblioteca = (valor: unknown): valor is Biblioteca =>
+  typeof valor === 'string' && Object.hasOwn(BIBLIOTECAS, valor)
+
+// Prazos (segundos): assinatura de upload e link do player.
+const PRAZO_UPLOAD = 3 * 60 * 60
+const PRAZO_LINK = 2 * 60 * 60
+
+// Maior arquivo aceito (o mesmo limite vale na tela do professor).
+const LIMITE_BYTES = 4 * 1024 ** 3
+
+type Avaliacao =
+  | { apagar: false; pronto: boolean; duracao: number | null }
+  | { apagar: true; motivo: 'grande_demais' | 'falha' }
+
+// Decide o que fazer com o vídeo a partir do que o Bunny informa.
+// Status do Bunny: 5 = erro de processamento, 6 = falha no envio.
+function avaliarStatus(info: { status: unknown; length: unknown; storageSize: unknown }): Avaliacao {
+  if (typeof info.storageSize === 'number' && info.storageSize > LIMITE_BYTES) {
+    return { apagar: true, motivo: 'grande_demais' }
+  }
+  if (info.status === 5 || info.status === 6) return { apagar: true, motivo: 'falha' }
+  const duracao = typeof info.length === 'number' && info.length >= 0 ? Math.round(info.length) : null
+  return { apagar: false, pronto: statusPronto(info.status), duracao }
+}
 
 const PRATELEIRAS = ['treino', 'consciencia'] as const
 type Prateleira = (typeof PRATELEIRAS)[number]
@@ -150,8 +182,6 @@ function responder(corpo: unknown, status = 200): Response {
 }
 
 const agora = () => Math.floor(Date.now() / 1000)
-const SEIS_HORAS = 6 * 60 * 60 // prazo da assinatura de upload (vídeos grandes)
-const DUAS_HORAS = 2 * 60 * 60 // prazo do link para assistir
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS })
@@ -204,14 +234,14 @@ Deno.serve(async (req) => {
         .select('bunny_video_id, biblioteca, pronto')
         .eq('id', pedido.id)
         .maybeSingle()
-      if (!video || !(video.biblioteca in BIBLIOTECAS)) {
+      if (!video || !ehBiblioteca(video.biblioteca)) {
         return responder({ erro: 'Vídeo não encontrado.' }, 404)
       }
       if (!video.pronto) return responder({ erro: 'O vídeo ainda está sendo processado.' }, 409)
-      const lib = BIBLIOTECAS[video.biblioteca as Biblioteca]
+      const lib = BIBLIOTECAS[video.biblioteca]
       const chaveToken = Deno.env.get(lib.segredoToken)
       if (!chaveToken) return responder({ erro: 'Servidor mal configurado.' }, 500)
-      const link = await urlAssistir(lib.id, video.bunny_video_id, chaveToken, agora() + DUAS_HORAS)
+      const link = await urlAssistir(lib.id, video.bunny_video_id, chaveToken, agora() + PRAZO_LINK)
       return responder({ url: link })
     }
 
@@ -237,7 +267,7 @@ Deno.serve(async (req) => {
         await bunny.apagarVideo(bunnyId).catch(() => {})
         return responder({ erro: 'Não foi possível criar o vídeo.' }, 500)
       }
-      const expira = agora() + SEIS_HORAS
+      const expira = agora() + PRAZO_UPLOAD
       return responder({
         id: linha.id,
         bunny_video_id: bunnyId,
@@ -254,10 +284,10 @@ Deno.serve(async (req) => {
       .select('bunny_video_id, biblioteca')
       .eq('id', pedido.id)
       .maybeSingle()
-    if (!video || !(video.biblioteca in BIBLIOTECAS)) {
+    if (!video || !ehBiblioteca(video.biblioteca)) {
       return responder({ erro: 'Vídeo não encontrado.' }, 404)
     }
-    const lib = BIBLIOTECAS[video.biblioteca as Biblioteca]
+    const lib = BIBLIOTECAS[video.biblioteca]
     const chaveApi = Deno.env.get(lib.segredoChave)
     if (!chaveApi) return responder({ erro: 'Servidor mal configurado.' }, 500)
     const bunny = criarBunny(fetch, lib.id, chaveApi)
@@ -271,16 +301,20 @@ Deno.serve(async (req) => {
     }
 
     // atualizar_status
-    const info = await bunny.obterVideo(video.bunny_video_id)
-    const pronto = statusPronto(info.status)
-    const duracao =
-      typeof info.length === 'number' && info.length >= 0 ? Math.round(info.length) : null
+    const avaliacao = avaliarStatus(await bunny.obterVideo(video.bunny_video_id))
+    if (avaliacao.apagar) {
+      // Grande demais ou falhou: não fica ocupando espaço no Bunny nem na lista.
+      await bunny.apagarVideo(video.bunny_video_id)
+      const { error } = await admin.from('videos').delete().eq('id', pedido.id)
+      if (error) return responder({ erro: 'Não foi possível atualizar.' }, 500)
+      return responder({ apagado: true, motivo: avaliacao.motivo })
+    }
     const { error } = await admin
       .from('videos')
-      .update({ pronto, duracao_segundos: duracao })
+      .update({ pronto: avaliacao.pronto, duracao_segundos: avaliacao.duracao })
       .eq('id', pedido.id)
     if (error) return responder({ erro: 'Não foi possível atualizar.' }, 500)
-    return responder({ pronto, duracao_segundos: duracao, status: info.status })
+    return responder({ pronto: avaliacao.pronto, duracao_segundos: avaliacao.duracao })
   } catch {
     // Sem detalhes na resposta: erros do Bunny e internos não vazam.
     return responder({ erro: 'Erro inesperado.' }, 500)

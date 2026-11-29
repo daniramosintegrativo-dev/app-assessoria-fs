@@ -11,8 +11,10 @@ import {
   formatarDuracao,
   linkAssistir,
   listarVideos,
+  MOTIVO_APAGADO,
   PRATELEIRAS,
   salvarVideo,
+  validarArquivo,
   type EnvioTus,
 } from '../lib/videos'
 import PlayerVideo from './PlayerVideo'
@@ -65,6 +67,8 @@ export default function VideosProfessor({ cliente, enviar = envioTus }: { client
     setErro('')
     setAviso('')
     if (!arquivo) return setErro('Escolha o arquivo de vídeo.')
+    const problema = validarArquivo(arquivo)
+    if (problema) return setErro(problema)
     setProgresso(0)
     // Enquanto envia, o app não pode recarregar sozinho (perderia o envio).
     marcar(CHAVE_PENDENCIA, true)
@@ -96,7 +100,11 @@ export default function VideosProfessor({ cliente, enviar = envioTus }: { client
     const r = await atualizarStatus(cliente, id)
     setOcupado(null)
     if (!r.ok) return setErro(r.erro)
-    if (r.dados.pronto) {
+    if (r.dados.apagado) {
+      // O servidor removeu o vídeo (grande demais ou falha no Bunny).
+      if (id === processandoId) setProcessandoId(null)
+      setErro(MOTIVO_APAGADO[r.dados.motivo])
+    } else if (r.dados.pronto) {
       if (id === processandoId) setProcessandoId(null)
       setAviso('Pronto! Agora é só publicar.')
     } else {

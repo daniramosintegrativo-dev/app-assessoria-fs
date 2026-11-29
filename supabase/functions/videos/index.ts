@@ -6,11 +6,13 @@ import { createClient } from 'npm:@supabase/supabase-js@2.117.3'
 import { criarBunny } from '../_shared/bunny.ts'
 import {
   assinaturaUpload,
+  avaliarStatus,
   BIBLIOTECAS,
+  ehBiblioteca,
   lerPedido,
-  statusPronto,
+  PRAZO_LINK,
+  PRAZO_UPLOAD,
   urlAssistir,
-  type Biblioteca,
 } from '../_shared/videos.ts'
 
 // A autorização é pelo token (não por cookie), então aceitar qualquer origem é seguro.
@@ -29,8 +31,6 @@ function responder(corpo: unknown, status = 200): Response {
 }
 
 const agora = () => Math.floor(Date.now() / 1000)
-const SEIS_HORAS = 6 * 60 * 60 // prazo da assinatura de upload (vídeos grandes)
-const DUAS_HORAS = 2 * 60 * 60 // prazo do link para assistir
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS })
@@ -83,14 +83,14 @@ Deno.serve(async (req) => {
         .select('bunny_video_id, biblioteca, pronto')
         .eq('id', pedido.id)
         .maybeSingle()
-      if (!video || !(video.biblioteca in BIBLIOTECAS)) {
+      if (!video || !ehBiblioteca(video.biblioteca)) {
         return responder({ erro: 'Vídeo não encontrado.' }, 404)
       }
       if (!video.pronto) return responder({ erro: 'O vídeo ainda está sendo processado.' }, 409)
-      const lib = BIBLIOTECAS[video.biblioteca as Biblioteca]
+      const lib = BIBLIOTECAS[video.biblioteca]
       const chaveToken = Deno.env.get(lib.segredoToken)
       if (!chaveToken) return responder({ erro: 'Servidor mal configurado.' }, 500)
-      const link = await urlAssistir(lib.id, video.bunny_video_id, chaveToken, agora() + DUAS_HORAS)
+      const link = await urlAssistir(lib.id, video.bunny_video_id, chaveToken, agora() + PRAZO_LINK)
       return responder({ url: link })
     }
 
@@ -116,7 +116,7 @@ Deno.serve(async (req) => {
         await bunny.apagarVideo(bunnyId).catch(() => {})
         return responder({ erro: 'Não foi possível criar o vídeo.' }, 500)
       }
-      const expira = agora() + SEIS_HORAS
+      const expira = agora() + PRAZO_UPLOAD
       return responder({
         id: linha.id,
         bunny_video_id: bunnyId,
@@ -133,10 +133,10 @@ Deno.serve(async (req) => {
       .select('bunny_video_id, biblioteca')
       .eq('id', pedido.id)
       .maybeSingle()
-    if (!video || !(video.biblioteca in BIBLIOTECAS)) {
+    if (!video || !ehBiblioteca(video.biblioteca)) {
       return responder({ erro: 'Vídeo não encontrado.' }, 404)
     }
-    const lib = BIBLIOTECAS[video.biblioteca as Biblioteca]
+    const lib = BIBLIOTECAS[video.biblioteca]
     const chaveApi = Deno.env.get(lib.segredoChave)
     if (!chaveApi) return responder({ erro: 'Servidor mal configurado.' }, 500)
     const bunny = criarBunny(fetch, lib.id, chaveApi)
@@ -150,16 +150,20 @@ Deno.serve(async (req) => {
     }
 
     // atualizar_status
-    const info = await bunny.obterVideo(video.bunny_video_id)
-    const pronto = statusPronto(info.status)
-    const duracao =
-      typeof info.length === 'number' && info.length >= 0 ? Math.round(info.length) : null
+    const avaliacao = avaliarStatus(await bunny.obterVideo(video.bunny_video_id))
+    if (avaliacao.apagar) {
+      // Grande demais ou falhou: não fica ocupando espaço no Bunny nem na lista.
+      await bunny.apagarVideo(video.bunny_video_id)
+      const { error } = await admin.from('videos').delete().eq('id', pedido.id)
+      if (error) return responder({ erro: 'Não foi possível atualizar.' }, 500)
+      return responder({ apagado: true, motivo: avaliacao.motivo })
+    }
     const { error } = await admin
       .from('videos')
-      .update({ pronto, duracao_segundos: duracao })
+      .update({ pronto: avaliacao.pronto, duracao_segundos: avaliacao.duracao })
       .eq('id', pedido.id)
     if (error) return responder({ erro: 'Não foi possível atualizar.' }, 500)
-    return responder({ pronto, duracao_segundos: duracao, status: info.status })
+    return responder({ pronto: avaliacao.pronto, duracao_segundos: avaliacao.duracao })
   } catch {
     // Sem detalhes na resposta: erros do Bunny e internos não vazam.
     return responder({ erro: 'Erro inesperado.' }, 500)

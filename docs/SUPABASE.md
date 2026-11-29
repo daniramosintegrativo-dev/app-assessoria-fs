@@ -66,6 +66,7 @@ testes de `supabase/tests/`. Não toca no Supabase de verdade.
 | `20261023000000_anotacoes.sql` | Tabela `anotacoes` (diário de cargas do aluno, D15) com RLS: só o aluno escreve, professor só lê (issue 07) | sim, 2026-10-23 (painel; registrada pela automação em 2026-10-24) |
 | `20261027000000_privacidade.sql` | Aceite de privacidade do aluno: colunas no perfil, histórico `aceites_privacidade`, `versao_privacidade_atual()`, `aceitar_privacidade()` e `e_aluno_ativo()` passa a exigir o aceite (issue 17, D16) | não (a automação aplica ao juntar o PR) |
 | `20261130000000_videos.sql` | Tabela `videos` (cadastro dos vídeos do professor no Bunny, prateleiras treino/consciência, D18) com RLS: professor vê e edita, aluno ativo vê só os publicados, só a função `videos` cria e apaga (issues 09 a 11) | não (a automação aplica ao juntar o PR) |
+| `20261130000100_privacidade_bunny.sql` | Versão do aviso de privacidade 2026-11-30 (cita o Bunny): todo aluno aceita de novo (D16) | não (a automação aplica ao juntar o PR) |
 
 Depois de aplicar a migração, publique de novo a função `gerenciar-aluno`
 (ela passou a chamar `encerrar_sessoes`).
@@ -149,10 +150,18 @@ Para as issues de vídeo (resolvido na função `videos`, issues 09 a 11):
   nunca vai ao navegador.
 - Ficou para conferir no Bunny real (sem rede no desenvolvimento): formato das
   respostas da API (`guid`, `status`, `length`), assinatura TUS e token do player.
+- Link de vídeo já emitido (2 h) e assinatura de upload (3 h) valem até
+  expirar, mesmo que o aluno seja desativado nesse intervalo. Risco aceito
+  (aluno desativado não consegue pedir link novo: o RLS bloqueia).
+- Issue futura: CSP (Content-Security-Policy) no app, liberando só
+  `frame-src https://iframe.mediadelivery.net` e `connect-src` do Supabase e
+  de `https://video.bunnycdn.com`.
+- Issue futura: limpeza de vídeos órfãos (existem no Bunny sem linha em
+  `videos`, ou o contrário), por exemplo quando o envio é abandonado.
 Para a issue 12 (vídeos do aluno):
-- Atualizar `docs/PRIVACIDADE.md` e a tela (vídeos guardados no Bunny; regiões
-  Alemanha/EUA/Singapura/São Paulo) e coletar o consentimento de uso de imagem.
-  Os vídeos do professor da issue 09 a 11 não são dado do aluno: não precisaram.
+- O aviso de privacidade já cita o Bunny (versão 2026-11-30, issues 09 a 11),
+  pois o aluno envia dados de acesso (IP) ao assistir. Falta o consentimento de
+  uso de imagem e citar "vídeos enviados pelo aluno" em "Quais dados".
 Para as issues 17/18 (LGPD):
 - Falta o caminho de exclusão definitiva do aluno (apagar conta e dados a pedido).
 Para depois:
@@ -185,7 +194,11 @@ apaga (no Bunny e no banco) e gera o link do player com prazo. Ações:
   `BUNNY_AULAS_TOKEN_KEY`. Os de FEEDBACK serão usados nas issues 12/13.
   Library IDs ficam em `supabase/functions/_shared/videos.ts` (não são segredo).
 - O envio do arquivo é direto do celular ao Bunny (TUS, retomável), com a
-  assinatura gerada pela função; links de vídeo expiram em 2 h.
+  assinatura gerada pela função (vale 3 h); links de vídeo expiram em 2 h.
+- Limite de 4 GB por vídeo: a tela recusa acima disso e `atualizar_status`
+  apaga (Bunny e banco) o que passar do limite ou falhar no processamento
+  (status 5 ou 6), devolvendo `{apagado: true, motivo}`.
+- Só se publica vídeo pronto (`check (not publicado or pronto)` no banco).
 - Publicação: automática pelo workflow ao juntar na `main` (job `deploy`).
   À mão: `npm run build:function` gera `supabase/functions/videos/PAINEL.ts`
   (nome da função: `videos`).

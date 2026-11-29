@@ -31,9 +31,9 @@ describe('criarBunny', () => {
   })
 
   it('obterVideo devolve status e duração', async () => {
-    const f = falso({ status: 200, corpo: { status: 4, length: 900, guid: ID } })
+    const f = falso({ status: 200, corpo: { status: 4, length: 900, storageSize: 5000, guid: ID } })
     const r = await criarBunny(f, '821401', 'k').obterVideo(ID)
-    expect(r).toEqual({ status: 4, length: 900 })
+    expect(r).toEqual({ status: 4, length: 900, storageSize: 5000 })
     expect(f.mock.calls[0][0]).toBe(`https://video.bunnycdn.com/library/821401/videos/${ID}`)
   })
 
@@ -47,5 +47,15 @@ describe('criarBunny', () => {
     expect(f.mock.calls[0][1]?.method).toBe('DELETE')
     await expect(criarBunny(falso({ status: 404 }), '1', 'k').apagarVideo(ID)).resolves.toBeUndefined()
     await expect(criarBunny(falso({ status: 500 }), '1', 'k').apagarVideo(ID)).rejects.toThrow()
+  })
+
+  it('toda chamada tem prazo (timeout) para não ficar presa', async () => {
+    const f = falso({ status: 200, corpo: { guid: ID, status: 4, length: 1 } })
+    const bunny = criarBunny(f, '1', 'k')
+    await bunny.criarVideo('x')
+    await bunny.obterVideo(ID)
+    await bunny.apagarVideo(ID)
+    expect(f.mock.calls).toHaveLength(3)
+    for (const [, init] of f.mock.calls) expect(init!.signal).toBeInstanceOf(AbortSignal)
   })
 })
