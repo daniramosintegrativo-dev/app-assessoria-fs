@@ -1,0 +1,110 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
+import * as tus from 'tus-js-client'
+import { chamarFuncao, type Resposta } from './alunos'
+import type { Prateleira, Video } from './tipos'
+import { executar, executarAfetando } from './treinos'
+
+export const PRATELEIRAS: { valor: Prateleira; rotulo: string }[] = [
+  { valor: 'treino', rotulo: 'Treino' },
+  { valor: 'consciencia', rotulo: 'Consciência' },
+]
+
+const COLUNAS = 'id, titulo, descricao, prateleira, publicado, pronto, duracao_segundos'
+
+// Lê do banco: o RLS mostra tudo ao professor e só os publicados ao aluno ativo.
+export async function listarVideos(cliente: SupabaseClient): Promise<Resposta<Video[]>> {
+  const r = await executar<Video[]>(
+    cliente.from('videos').select(COLUNAS).order('criado_em', { ascending: false }),
+  )
+  return r.ok ? { ok: true, dados: r.dados ?? [] } : r
+}
+
+// Só estas colunas o app pode mudar (o banco também restringe).
+export type EdicaoVideo = Partial<Pick<Video, 'titulo' | 'descricao' | 'prateleira' | 'publicado'>>
+
+export const salvarVideo = (cliente: SupabaseClient, id: string, edicao: EdicaoVideo) =>
+  executarAfetando(cliente.from('videos').update(edicao).eq('id', id).select('id'))
+
+const chamarVideos = <T>(cliente: SupabaseClient, body: Record<string, unknown>) =>
+  chamarFuncao<T>(cliente, 'videos', body)
+
+// Autorização de upload: a assinatura vem do servidor (a chave do Bunny nunca chega aqui).
+export type UploadAutorizado = {
+  id: string
+  bunny_video_id: string
+  library_id: string
+  expira_em: number
+  assinatura: string
+}
+
+export const criarUpload = (
+  cliente: SupabaseClient,
+  dados: { titulo: string; descricao: string; prateleira: Prateleira },
+) => chamarVideos<UploadAutorizado>(cliente, { acao: 'criar_upload', ...dados })
+
+export const atualizarStatus = (cliente: SupabaseClient, id: string) =>
+  chamarVideos<{ pronto: boolean; duracao_segundos: number | null; status: number }>(cliente, {
+    acao: 'atualizar_status',
+    id,
+  })
+
+export const apagarVideo = (cliente: SupabaseClient, id: string) =>
+  chamarVideos<{ ok: true }>(cliente, { acao: 'apagar', id })
+
+// Link do player com prazo (2 h). Busque um novo a cada vez que abrir o vídeo.
+export const linkAssistir = (cliente: SupabaseClient, id: string) =>
+  chamarVideos<{ url: string }>(cliente, { acao: 'assistir', id })
+
+// Adaptador do envio TUS: os testes trocam por um falso.
+export type EnvioTus = (opcoes: {
+  arquivo: File
+  endpoint: string
+  headers: Record<string, string>
+  metadata: Record<string, string>
+  aoProgresso: (enviados: number, total: number) => void
+}) => Promise<void>
+
+export const ENDPOINT_TUS = 'https://video.bunnycdn.com/tusupload'
+
+// Envio real. Retomável: se a internet cair, a biblioteca tenta de novo e
+// continua de onde parou (não recomeça do zero).
+export const envioTus: EnvioTus = ({ arquivo, endpoint, headers, metadata, aoProgresso }) =>
+  new Promise((resolve, reject) => {
+    new tus.Upload(arquivo, {
+      endpoint,
+      headers,
+      metadata,
+      retryDelays: [0, 3000, 5000, 10000, 20000, 60000],
+      onProgress: aoProgresso,
+      onError: reject,
+      onSuccess: () => resolve(),
+    }).start()
+  })
+
+// Envia o arquivo direto ao Bunny. aoProgresso recebe a porcentagem (0 a 100).
+export async function enviarArquivo(
+  arquivo: File,
+  titulo: string,
+  autorizacao: UploadAutorizado,
+  aoProgresso: (porcentagem: number) => void,
+  enviar: EnvioTus = envioTus,
+): Promise<Resposta<null>> {
+  try {
+    await enviar({
+      arquivo,
+      endpoint: ENDPOINT_TUS,
+      headers: {
+        AuthorizationSignature: autorizacao.assinatura,
+        AuthorizationExpire: String(autorizacao.expira_em),
+        VideoId: autorizacao.bunny_video_id,
+        LibraryId: autorizacao.library_id,
+      },
+      metadata: { filetype: arquivo.type, title: titulo },
+      aoProgresso: (enviados, total) => aoProgresso(total > 0 ? Math.floor((enviados / total) * 100) : 0),
+    })
+    return { ok: true, dados: null }
+  } catch {
+    return { ok: false, erro: 'O envio falhou. Confira a internet e tente de novo.' }
+  }
+}
+

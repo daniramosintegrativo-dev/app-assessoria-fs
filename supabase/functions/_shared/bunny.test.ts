@@ -19,9 +19,9 @@ describe('criarBunny', () => {
     expect(await bunny.criarVideo('Meu vídeo')).toBe(ID)
     const [url, init] = f.mock.calls[0]
     expect(url).toBe('https://video.bunnycdn.com/library/821401/videos')
-    expect(init?.method).toBe('POST')
-    expect((init?.headers as Record<string, string>).AccessKey).toBe('chave-api')
-    expect(JSON.parse(init?.body as string)).toEqual({ title: 'Meu vídeo' })
+    expect(init!.method).toBe('POST')
+    expect((init!.headers as Record<string, string>).AccessKey).toBe('chave-api')
+    expect(JSON.parse(init!.body as string)).toEqual({ title: 'Meu vídeo' })
   })
 
   it('criarVideo falha se o Bunny recusar ou não devolver guid', async () => {
