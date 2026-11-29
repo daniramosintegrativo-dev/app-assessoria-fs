@@ -291,3 +291,71 @@
   overflow-wrap: anywhere;
   line-height: 1.5;
 }
+
+/* Vídeos: barra de envio, player 16:9 e campos de texto/lista */
+.campo textarea,
+.campo select {
+  padding: 12px;
+  font: inherit;
+  color: var(--cor-texto);
+  background: var(--cor-superficie);
+  border: var(--borda-fina) solid var(--cor-indigo);
+  border-radius: var(--raio);
+}
+
+.campo select {
+  min-height: 48px;
+}
+
+.lista__item--coluna {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.barra {
+  height: 16px;
+  overflow: hidden;
+  border: var(--borda-fina) solid var(--cor-indigo);
+  border-radius: var(--raio);
+}
+
+.barra__cheia {
+  height: 100%;
+  background: var(--cor-laranja);
+  transition: width 0.2s;
+}
+
+.player {
+  margin: 16px 0;
+}
+
+.player__quadro {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  margin-bottom: 8px;
+  background: #000000;
+  border-radius: var(--raio);
+  overflow: hidden;
+}
+
+.player__quadro iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+
+/* Vídeos do aluno: cada vídeo é um botão grande */
+.video-botao {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  padding: 12px;
+  text-align: left;
+  white-space: normal;
+}

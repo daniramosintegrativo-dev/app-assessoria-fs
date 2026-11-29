@@ -60,3 +60,7 @@ jobs:
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}   # só nesta etapa
         run: supabase functions deploy gerenciar-aluno --project-ref "$SUPABASE_PROJECT_REF" --use-api
+      - name: Publicar videos
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}   # só nesta etapa
+        run: supabase functions deploy videos --project-ref "$SUPABASE_PROJECT_REF" --use-api

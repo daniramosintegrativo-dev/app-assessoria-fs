@@ -52,4 +52,11 @@ describe('Privacidade', () => {
     expect(screen.queryByRole('button', { name: 'Li e aceito' })).not.toBeInTheDocument()
     expect(screen.queryByText(/Se não concordar/)).not.toBeInTheDocument()
   })
+
+  it('cita o Bunny e as regiões onde os vídeos ficam', () => {
+    render(<Privacidade />)
+    expect(screen.getByText(/Os vídeos do app ficam no Bunny \(bunny\.net\)/)).toHaveTextContent(
+      'Alemanha, com cópias em São Paulo, Estados Unidos e Singapura. Ao assistir, o Bunny recebe dados técnicos de acesso (como endereço IP).',
+    )
+  })
 })

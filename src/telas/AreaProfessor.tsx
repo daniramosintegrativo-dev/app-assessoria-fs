@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { ativarAluno, chamarGerenciarAluno, desativarAluno } from '../lib/alunos'
 import type { Aluno } from '../lib/tipos'
 import FichaAluno from './FichaAluno'
+import VideosProfessor from './VideosProfessor'
 
 type SenhaVisivel = { nome: string; senha: string; aviso?: boolean }
 
@@ -22,6 +23,11 @@ export default function AreaProfessor({ cliente }: { cliente: SupabaseClient }) 
   const [ocupado, setOcupado] = useState<string | null>(null)
   // Aluno cuja ficha de treinos está aberta (sem router: troca a tela aqui mesmo).
   const [fichaDe, setFichaDe] = useState<Aluno | null>(null)
+  // Seção aberta: alunos ou vídeos.
+  const [secao, setSecao] = useState<'alunos' | 'videos'>('alunos')
+  // Depois de aberta, a aba Vídeos fica montada (só escondida): trocar de aba
+  // não pode interromper o acompanhamento de um envio em andamento.
+  const [videosAbertos, setVideosAbertos] = useState(false)
 
   const carregar = useCallback(
     () =>
@@ -101,6 +107,22 @@ export default function AreaProfessor({ cliente }: { cliente: SupabaseClient }) 
   return (
     <section className="painel">
       <h1>Área do professor</h1>
+      <div className="abas" role="tablist" aria-label="Seções">
+        {(['alunos', 'videos'] as const).map((id) => (
+          <button
+            key={id}
+            className="botao botao--aba"
+            type="button"
+            role="tab"
+            aria-selected={secao === id}
+            onClick={() => { setSecao(id); if (id === 'videos') setVideosAbertos(true) }}
+          >
+            {id === 'alunos' ? 'Alunos' : 'Vídeos'}
+          </button>
+        ))}
+      </div>
+      {videosAbertos && <div hidden={secao !== 'videos'}><VideosProfessor cliente={cliente} /></div>}
+      {secao === 'alunos' && <>
 
       {senha && (
         <div className="senha-caixa" role="status">
@@ -177,6 +199,7 @@ export default function AreaProfessor({ cliente }: { cliente: SupabaseClient }) 
           ))}
         </ul>
       )}
+      </>}
     </section>
   )
 }

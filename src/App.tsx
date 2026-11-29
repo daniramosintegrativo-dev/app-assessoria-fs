@@ -9,6 +9,7 @@ import Login from './telas/Login'
 import MinhaFicha from './telas/MinhaFicha'
 import Privacidade from './telas/Privacidade'
 import TrocaSenha from './telas/TrocaSenha'
+import VideosAluno from './telas/VideosAluno'
 
 // Estado do perfil: carregando, erro de rede, ou o resultado (null = sem acesso).
 type EstadoPerfil = 'carregando' | 'erro' | Perfil | null
@@ -81,6 +82,7 @@ function Logado({ cliente, sessao }: { cliente: SupabaseClient; sessao: Session 
       <section className="painel">
         <h1>Olá, {perfil.nome}</h1>
         <MinhaFicha cliente={cliente} alunoId={idUsuario} />
+        <VideosAluno cliente={cliente} />
       </section>
     )
   }

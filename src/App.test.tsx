@@ -40,6 +40,16 @@ describe('App', () => {
     expect(await screen.findByRole('button', { name: 'Entrar' })).toBeInTheDocument()
   })
 
+  it('aluno ativo vê a seção de vídeos publicados', async () => {
+    abrir({
+      sessao: true,
+      perfil: aluno,
+      videos: [{ id: 'v1', titulo: 'Aula de força', descricao: '', prateleira: 'treino', publicado: true, pronto: true, duracao_segundos: null }],
+    })
+    expect(await screen.findByRole('button', { name: /Aula de força/ })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Consciência' })).toBeInTheDocument()
+  })
+
   it('aluno ativo vê "Olá", a própria ficha e não vê a área do professor', async () => {
     abrir({ sessao: true, perfil: aluno, treinos: [{ letra: 'A', texto: 'agachamento' }] })
     expect(await screen.findByRole('heading', { name: 'Olá, Carla' })).toBeInTheDocument()

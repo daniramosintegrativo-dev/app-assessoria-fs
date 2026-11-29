@@ -65,6 +65,8 @@ testes de `supabase/tests/`. Não toca no Supabase de verdade.
 | `20261022000000_treinos.sql` | Tabela `treinos` (A–D, texto livre) com RLS: só o professor escreve (issue 05) | sim, 2026-10-21 |
 | `20261023000000_anotacoes.sql` | Tabela `anotacoes` (diário de cargas do aluno, D15) com RLS: só o aluno escreve, professor só lê (issue 07) | sim, 2026-10-23 (painel; registrada pela automação em 2026-10-24) |
 | `20261027000000_privacidade.sql` | Aceite de privacidade do aluno: colunas no perfil, histórico `aceites_privacidade`, `versao_privacidade_atual()`, `aceitar_privacidade()` e `e_aluno_ativo()` passa a exigir o aceite (issue 17, D16) | não (a automação aplica ao juntar o PR) |
+| `20261130000000_videos.sql` | Tabela `videos` (cadastro dos vídeos do professor no Bunny, prateleiras treino/consciência, D18) com RLS: professor vê e edita, aluno ativo vê só os publicados, só a função `videos` cria e apaga (issues 09 a 11) | não (a automação aplica ao juntar o PR) |
+| `20261130000100_privacidade_bunny.sql` | Versão do aviso de privacidade 2026-11-30 (cita o Bunny): todo aluno aceita de novo (D16) | não (a automação aplica ao juntar o PR) |
 
 Depois de aplicar a migração, publique de novo a função `gerenciar-aluno`
 (ela passou a chamar `encerrar_sessoes`).
@@ -139,9 +141,27 @@ as sessões; "Gerar nova senha" também encerra. Ficou para conferir no Supabase
   Ao desativar, o acesso já está bloqueado; sessões abertas podem durar até 1 hora.
 - Políticas de tabelas futuras DEVEM usar `e_aluno_ativo()` / `e_professor()`; só
   assim o bloqueio de quem foi desativado vale na hora.
-Para as issues de vídeo:
-- A Edge Function do Bunny valida o token com `getUser()` e confere `e_aluno_ativo()`
-  antes de assinar qualquer URL.
+Para as issues de vídeo (resolvido na função `videos`, issues 09 a 11):
+- A função valida o token com `getUser()`. Em vez de repetir a conferência de
+  `e_aluno_ativo()`, a ação `assistir` lê a linha do vídeo com o cliente DO
+  USUÁRIO: o RLS decide (aluno só vê publicado, com aceite e sem troca pendente;
+  se não achar, 404 genérico). Só então assina o link de 2 h.
+- A assinatura de upload (6 h) é gerada no servidor; a chave da API do Bunny
+  nunca vai ao navegador.
+- Ficou para conferir no Bunny real (sem rede no desenvolvimento): formato das
+  respostas da API (`guid`, `status`, `length`), assinatura TUS e token do player.
+- Link de vídeo já emitido (2 h) e assinatura de upload (3 h) valem até
+  expirar, mesmo que o aluno seja desativado nesse intervalo. Risco aceito
+  (aluno desativado não consegue pedir link novo: o RLS bloqueia).
+- Issue futura: CSP (Content-Security-Policy) no app, liberando só
+  `frame-src https://iframe.mediadelivery.net` e `connect-src` do Supabase e
+  de `https://video.bunnycdn.com`.
+- Issue futura: limpeza de vídeos órfãos (existem no Bunny sem linha em
+  `videos`, ou o contrário), por exemplo quando o envio é abandonado.
+Para a issue 12 (vídeos do aluno):
+- O aviso de privacidade já cita o Bunny (versão 2026-11-30, issues 09 a 11),
+  pois o aluno envia dados de acesso (IP) ao assistir. Falta o consentimento de
+  uso de imagem e citar "vídeos enviados pelo aluno" em "Quais dados".
 Para as issues 17/18 (LGPD):
 - Falta o caminho de exclusão definitiva do aluno (apagar conta e dados a pedido).
 Para depois:
@@ -150,3 +170,35 @@ Para depois:
 - `senha_trocada()` poderia provar que a senha mudou (comparar hash). Hoje o impacto
   é baixo: com troca pendente, `e_aluno_ativo()` é falso e nenhum conteúdo é liberado.
 - Professor pode desativar outro professor (aceitável com um professor só).
+
+## Bunny Stream (vídeos, D3/D17) — configurado em 2026-11-29
+Duas bibliotecas (conta do e-mail da assessoria), região principal Frankfurt
+com réplica em São Paulo, sem "Codificação Premium" (paga):
+| Biblioteca | Video Library ID (público) | Para quê |
+|---|---|---|
+| `fisico-sagrado-aulas` | 821401 | Vídeos que o professor publica |
+| `fisico-sagrado-feedback` | 821403 | Vídeos dos alunos e respostas do professor |
+Segurança de cada biblioteca: Enable direct play DESLIGADO; Allowed domains =
+`app-fisico-sagrado.pages.dev`; Block direct url file access, Embed view token
+authentication e CDN token authentication LIGADOS.
+Segredos nas Edge Functions do Supabase (Edge Functions → Secrets), nunca no
+código: `BUNNY_AULAS_TOKEN_KEY`, `BUNNY_AULAS_API_KEY`,
+`BUNNY_FEEDBACK_TOKEN_KEY`, `BUNNY_FEEDBACK_API_KEY`.
+
+## Edge Function videos (issues 09 a 11, D18)
+Cria o vídeo no Bunny e devolve a assinatura do upload, confere o processamento,
+apaga (no Bunny e no banco) e gera o link do player com prazo. Ações:
+`criar_upload`, `atualizar_status`, `apagar` (só professor ativo) e `assistir`
+(professor ou aluno ativo; o RLS decide o que cada um vê).
+- Segredos (Edge Functions → Secrets, já salvos): `BUNNY_AULAS_API_KEY` e
+  `BUNNY_AULAS_TOKEN_KEY`. Os de FEEDBACK serão usados nas issues 12/13.
+  Library IDs ficam em `supabase/functions/_shared/videos.ts` (não são segredo).
+- O envio do arquivo é direto do celular ao Bunny (TUS, retomável), com a
+  assinatura gerada pela função (vale 3 h); links de vídeo expiram em 2 h.
+- Limite de 4 GB por vídeo: a tela recusa acima disso e `atualizar_status`
+  apaga (Bunny e banco) o que passar do limite ou falhar no processamento
+  (status 5 ou 6), devolvendo `{apagado: true, motivo}`.
+- Só se publica vídeo pronto (`check (not publicado or pronto)` no banco).
+- Publicação: automática pelo workflow ao juntar na `main` (job `deploy`).
+  À mão: `npm run build:function` gera `supabase/functions/videos/PAINEL.ts`
+  (nome da função: `videos`).

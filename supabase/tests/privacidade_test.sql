@@ -39,7 +39,7 @@ end $$;
 do $$ begin
   assert (select count(*) from public.aceites_privacidade) = 0, 'sem aceite, sem histórico';
   begin
-    insert into public.aceites_privacidade (aluno_id, versao) values (auth.uid(), '2026-10-28');
+    insert into public.aceites_privacidade (aluno_id, versao) values (auth.uid(), public.versao_privacidade_atual());
     raise exception 'app não deveria gravar o histórico';
   exception when insufficient_privilege then null;
   end;
@@ -60,7 +60,7 @@ end $$;
 -- 3. Aluno não altera as colunas por update direto.
 do $$ begin
   begin
-    update public.perfis set privacidade_versao = '2026-10-28' where id = auth.uid();
+    update public.perfis set privacidade_versao = public.versao_privacidade_atual() where id = auth.uid();
     raise exception 'aluno não deveria mudar privacidade_versao';
   exception when insufficient_privilege then null;
   end;
@@ -72,7 +72,7 @@ do $$ begin
 end $$;
 
 -- 4. Aceitar a versão atual libera o conteúdo.
-select public.aceitar_privacidade('2026-10-28');
+select public.aceitar_privacidade(public.versao_privacidade_atual());
 do $$ begin
   assert public.e_aluno_ativo(), 'após aceitar deveria ser aluno ativo';
   assert (select count(*) from public.treinos) = 1, 'após aceitar lê treinos';
@@ -83,7 +83,7 @@ reset role;
 -- 5. Aceitar grava versão e data só no próprio perfil.
 do $$ begin
   assert (select privacidade_versao from public.perfis
-    where id = '00000000-0000-0000-0000-0000000000f1') = '2026-10-28', 'versão gravada';
+    where id = '00000000-0000-0000-0000-0000000000f1') = public.versao_privacidade_atual(), 'versão gravada';
   assert (select privacidade_aceita_em is not null from public.perfis
     where id = '00000000-0000-0000-0000-0000000000f1'), 'data gravada';
   assert (select privacidade_versao is null and privacidade_aceita_em is null from public.perfis
@@ -93,7 +93,7 @@ end $$;
 -- 5b. O aceite entrou no histórico; cada um vê só o seu, o professor vê todos.
 do $$ begin
   assert (select count(*) from public.aceites_privacidade
-    where aluno_id = '00000000-0000-0000-0000-0000000000f1' and versao = '2026-10-28') = 1,
+    where aluno_id = '00000000-0000-0000-0000-0000000000f1' and versao = public.versao_privacidade_atual()) = 1,
     'histórico deveria ter 1 aceite do f1';
   assert (select count(*) from public.aceites_privacidade) = 1, 'só o aceite do f1 existe';
 end $$;
@@ -120,7 +120,7 @@ do $$ begin
   assert not has_table_privilege('anon', 'public.aceites_privacidade', 'select'), 'anon não lê';
   assert (select relrowsecurity from pg_class where oid = 'public.aceites_privacidade'::regclass),
     'RLS deve estar ativo no histórico';
-  assert public.versao_privacidade_atual() = '2026-10-28', 'versão atual única';
+  assert public.versao_privacidade_atual() = '2026-11-30', 'versão atual única';
 end $$;
 
 -- 6. Versão antiga (aceite de texto anterior) bloqueia de novo.
@@ -142,7 +142,7 @@ do $$ begin
 end $$;
 set role authenticated;
 set request.jwt.claims = '{}';
-select public.aceitar_privacidade('2026-10-28');
+select public.aceitar_privacidade(public.versao_privacidade_atual());
 reset role;
 do $$ begin
   assert (select privacidade_versao from public.perfis

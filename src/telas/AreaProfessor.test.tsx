@@ -18,6 +18,21 @@ function responder(falso: ReturnType<typeof criarClienteFalso>['falso'], extra: 
 afterEach(() => vi.restoreAllMocks())
 
 describe('AreaProfessor', () => {
+  it('tem as abas Alunos e Vídeos, abrindo em Alunos', async () => {
+    const { cliente, falso } = criarClienteFalso({ videos: [] })
+    responder(falso)
+    render(<AreaProfessor cliente={cliente} />)
+    expect(await screen.findByRole('tab', { name: 'Alunos' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByLabelText('Arquivo de vídeo')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('tab', { name: 'Vídeos' }))
+    expect(screen.getByLabelText('Arquivo de vídeo')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Cadastrar aluno' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('tab', { name: 'Alunos' }))
+    expect(screen.getByRole('button', { name: 'Cadastrar aluno' })).toBeInTheDocument()
+    // A aba Vídeos fica montada, só escondida (não perde um envio em andamento).
+    expect(screen.getByLabelText('Arquivo de vídeo')).not.toBeVisible()
+  })
+
   it('lista os alunos com nome, e-mail e situação', async () => {
     const { cliente, falso } = criarClienteFalso()
     responder(falso)

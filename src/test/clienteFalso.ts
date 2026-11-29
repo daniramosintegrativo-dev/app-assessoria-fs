@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { vi } from 'vitest'
-import type { Anotacao, Perfil, Treino } from '../lib/tipos'
+import type { Anotacao, Perfil, Treino, Video } from '../lib/tipos'
 
 type Opcoes = {
   sessao?: boolean
@@ -18,6 +18,11 @@ type Opcoes = {
   falhaAnotacoes?: boolean
   semEfeitoAnotacoes?: boolean
   falhaConsultaAnotacoes?: boolean
+  // Vídeos já cadastrados. falhaVideos: ler/gravar devolve erro;
+  // semEfeitoVideos: gravar não afeta linha nenhuma (como o RLS ao bloquear).
+  videos?: Video[]
+  falhaVideos?: boolean
+  semEfeitoVideos?: boolean
 }
 
 // Cliente do Supabase de mentira, só com o que o app usa.
@@ -33,6 +38,9 @@ export function criarClienteFalso({
   falhaAnotacoes = false,
   semEfeitoAnotacoes = false,
   falhaConsultaAnotacoes = false,
+  videos = [],
+  falhaVideos = false,
+  semEfeitoVideos = false,
 }: Opcoes = {}) {
   const sessaoAtual = sessao ? { user: { id: 'u1', email: 'a@x.com' } } : null
   const falso = {
@@ -48,6 +56,8 @@ export function criarClienteFalso({
         ? tabelaTreinosFalsa(treinos, falhaTreinos, semEfeitoTreinos, falhaConsulta)
         : tabela === 'anotacoes'
         ? tabelaAnotacoesFalsa(anotacoes, falhaAnotacoes, semEfeitoAnotacoes, falhaConsultaAnotacoes)
+        : tabela === 'videos'
+        ? tabelaVideosFalsa(videos, falhaVideos, semEfeitoVideos)
         : {
             select: () => ({
               eq: () => ({
@@ -62,7 +72,7 @@ export function criarClienteFalso({
     rpc: vi.fn().mockResolvedValue({ error: null }),
     functions: { invoke: vi.fn().mockResolvedValue({ data: { alunos: [] }, error: null }) },
   }
-  return { falso, cliente: falso as unknown as SupabaseClient }
+  return { falso: { ...falso, videosGravados: videos }, cliente: falso as unknown as SupabaseClient }
 }
 
 // Tabela treinos de mentira, na memória: aceita select/insert/update/delete
@@ -135,5 +145,31 @@ function tabelaAnotacoesFalsa(guardadas: Anotacao[], falha: boolean, semEfeito: 
     insert: (dados: Record<string, unknown>) => consulta('insert', dados),
     update: (dados: Record<string, unknown>) => consulta('update', dados),
     delete: () => consulta('delete'),
+  }
+}
+
+// Tabela videos de mentira, na memória: select (ordenado por criado_em desc,
+// como a lista real) e update filtrado por id. Insert/delete não existem no app.
+function tabelaVideosFalsa(guardados: Video[], falha: boolean, semEfeito: boolean) {
+  const consulta = (operacao: 'select' | 'update', dados?: Record<string, unknown>) => {
+    const filtros: Record<string, unknown> = {}
+    const executar = () => {
+      if (falha) return { data: null, error: { message: 'falhou' } }
+      if (operacao === 'select') return { data: [...guardados], error: null }
+      const alvo = semEfeito ? -1 : guardados.findIndex((v) => v.id === filtros.id)
+      if (alvo >= 0) Object.assign(guardados[alvo], dados)
+      return { data: alvo >= 0 ? [{ id: filtros.id }] : [], error: null }
+    }
+    const api = {
+      eq: (coluna: string, valor: unknown) => ((filtros[coluna] = valor), api),
+      select: () => api,
+      order: () => api,
+      then: (ok: (r: ReturnType<typeof executar>) => unknown) => Promise.resolve(executar()).then(ok),
+    }
+    return api
+  }
+  return {
+    select: () => consulta('select'),
+    update: (dados: Record<string, unknown>) => consulta('update', dados),
   }
 }
