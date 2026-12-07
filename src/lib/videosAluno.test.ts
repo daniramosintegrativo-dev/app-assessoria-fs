@@ -11,6 +11,7 @@ import {
   LIMITE_SEGUNDOS_ALUNO,
   LIMITE_SEMANAL,
   linkAssistirAluno,
+  revogarImagem,
   listarVideosAluno,
   lerAutorizacaoImagem,
   restantesNaSemana,
@@ -108,10 +109,10 @@ describe('listarVideosAluno', () => {
 
 describe('autorização de imagem', () => {
   it('chama o banco com a versão atual', async () => {
-    expect(VERSAO_IMAGEM).toBe('2026-12-07')
+    expect(VERSAO_IMAGEM).toBe('2026-12-08')
     const { cliente, falso } = criarClienteFalso()
     expect(await autorizarImagem(cliente)).toEqual({ ok: true, dados: null })
-    expect(falso.rpc).toHaveBeenCalledWith('autorizar_imagem', { versao: '2026-12-07' })
+    expect(falso.rpc).toHaveBeenCalledWith('autorizar_imagem', { versao: '2026-12-08' })
   })
 
   it('erro do banco vira mensagem', async () => {
@@ -124,7 +125,7 @@ describe('autorização de imagem', () => {
   })
 
   it('lê se o aluno já autorizou a versão atual', async () => {
-    const com = criarClienteFalso({ perfil: { imagem_versao: '2026-12-07' } as never })
+    const com = criarClienteFalso({ perfil: { imagem_versao: '2026-12-08' } as never })
     expect(await lerAutorizacaoImagem(com.cliente, 'u1')).toEqual({ ok: true, dados: true })
     const velha = criarClienteFalso({ perfil: { imagem_versao: '2026-01-01' } as never })
     expect(await lerAutorizacaoImagem(velha.cliente, 'u1')).toEqual({ ok: true, dados: false })
@@ -141,11 +142,13 @@ describe('chamadas à função videos', () => {
     await atualizarStatusAluno(cliente, 'v1')
     await apagarVideoAluno(cliente, 'v1')
     await linkAssistirAluno(cliente, 'v1')
+    await revogarImagem(cliente)
     expect(falso.functions.invoke.mock.calls.map((c) => c[1].body)).toEqual([
       { acao: 'aluno_criar_upload', observacao: 'agachamento' },
       { acao: 'aluno_atualizar_status', id: 'v1' },
       { acao: 'aluno_apagar', id: 'v1' },
       { acao: 'assistir_aluno', id: 'v1' },
+      { acao: 'aluno_revogar_imagem' },
     ])
   })
 

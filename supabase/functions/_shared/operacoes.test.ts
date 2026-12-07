@@ -43,7 +43,7 @@ function criarAdminFalso(dados: Record<string, Linha[]>, falhaApagar = false) {
 function bunnyFalso(info: Linha = { status: 4, length: 30, storageSize: 1000 }) {
   return {
     criarVideo: vi.fn(),
-    obterVideo: vi.fn(async () => info),
+    obterVideo: vi.fn(async () => info as { status: unknown; length: unknown; storageSize: unknown }),
     apagarVideo: vi.fn(async () => {}),
   }
 }

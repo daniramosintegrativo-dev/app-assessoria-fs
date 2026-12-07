@@ -93,7 +93,7 @@ Deno.serve(async (req) => {
   const usuarioId = dadosUsuario.user.id
 
   // 2. Perfil pelo cliente de serviço (ignora o RLS: usar com cuidado).
-  const admin = createClient(url, servico, {
+  const admin: SupabaseClient = createClient(url, servico, {
     auth: { persistSession: false, autoRefreshToken: false },
   })
   const { data: quem } = await admin

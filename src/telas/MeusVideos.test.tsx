@@ -30,7 +30,11 @@ function abrir(
     duracao = 30,
     enviar = vi.fn(async () => {}),
     falhaVideosAluno = false,
+    intervaloMs,
+    maxMs,
   }: {
+    intervaloMs?: number
+    maxMs?: number
     autorizado?: boolean
     videos?: VideoAluno[]
     respostas?: Respostas
@@ -41,7 +45,7 @@ function abrir(
 ) {
   const videos = [...iniciais]
   const { cliente, falso } = criarClienteFalso({
-    perfil: { imagem_versao: autorizado ? '2026-12-07' : null } as never,
+    perfil: { imagem_versao: autorizado ? '2026-12-08' : null } as never,
     videosAluno: videos,
     falhaVideosAluno,
   })
@@ -57,7 +61,7 @@ function abrir(
     }
     return r
   })
-  render(<MeusVideos cliente={cliente} alunoId="u1" enviar={enviar as unknown as EnvioTus} lerDuracao={async () => duracao} />)
+  render(<MeusVideos cliente={cliente} alunoId="u1" enviar={enviar as unknown as EnvioTus} lerDuracao={async () => duracao} intervaloMs={intervaloMs} maxMs={maxMs} />)
   return { falso, enviar }
 }
 
@@ -85,7 +89,11 @@ describe('MeusVideos: autorização de imagem', () => {
   it('no primeiro uso pede a autorização e não mostra o formulário', async () => {
     abrir({ autorizado: false })
     const caixa = await screen.findByRole('region', { name: 'Autorização de imagem' })
-    expect(within(caixa).getByText(/mostram a sua imagem/)).toBeInTheDocument()
+    expect(within(caixa).getByText(/mostram sua imagem\. Servem só para o professor avaliar seu treino/)).toBeInTheDocument()
+    expect(within(caixa).getByText(/apagados a pedido ou depois de 6 meses sem uso/)).toBeInTheDocument()
+    expect(within(caixa).getByText(/retirar esta autorização quando quiser; ao retirar, todos os seus vídeos são apagados/)).toBeInTheDocument()
+    expect(within(caixa).getByText(/Não fale nem mostre dados de saúde/)).toBeInTheDocument()
+    expect(within(caixa).getByText(/Daniel Augusto Maciel Ramos \(CNPJ 54\.216\.793\/0001-00\)/)).toBeInTheDocument()
     expect(within(caixa).getByText(/Alemanha/)).toBeInTheDocument()
     expect(within(caixa).getByText(/fisicosagradoassessoria@gmail\.com/)).toBeInTheDocument()
     expect(screen.queryByLabelText('Arquivo de vídeo')).not.toBeInTheDocument()
@@ -94,7 +102,7 @@ describe('MeusVideos: autorização de imagem', () => {
   it('Autorizo grava pelo banco e libera o formulário', async () => {
     const { falso } = abrir({ autorizado: false })
     await userEvent.click(await screen.findByRole('button', { name: 'Autorizo' }))
-    expect(falso.rpc).toHaveBeenCalledWith('autorizar_imagem', { versao: '2026-12-07' })
+    expect(falso.rpc).toHaveBeenCalledWith('autorizar_imagem', { versao: '2026-12-08' })
     expect(await screen.findByLabelText('Arquivo de vídeo')).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Autorização de imagem' })).not.toBeInTheDocument()
   })
@@ -201,9 +209,88 @@ describe('MeusVideos: envio', () => {
     expect(falso.functions.invoke).not.toHaveBeenCalled()
   })
 
-  it('o campo de observação aceita até 500 caracteres', async () => {
+  it('o campo de observação aceita até 500 caracteres e avisa sobre dados de saúde', async () => {
     abrir()
-    expect(await screen.findByLabelText(/Observação/)).toHaveAttribute('maxlength', '500')
+    const campo = await screen.findByLabelText('Observação (opcional) — não escreva dados de saúde')
+    expect(campo).toHaveAttribute('maxlength', '500')
+  })
+})
+
+describe('MeusVideos: acompanhamento automático do status', () => {
+  const comUpload = { aluno_criar_upload: { data: upload, error: null } }
+
+  it('depois do envio consulta o status sozinho até ficar pronto', async () => {
+    const { falso } = abrir({
+      intervaloMs: 10,
+      respostas: { ...comUpload, aluno_atualizar_status: { data: { pronto: true, duracao_segundos: 30 }, error: null } },
+    })
+    await screen.findByLabelText('Arquivo de vídeo')
+    await enviarVideo()
+    expect(await screen.findByText('Pronto! O professor já pode assistir.')).toBeInTheDocument()
+    expect(falso.functions.invoke).toHaveBeenCalledWith('videos', { body: { acao: 'aluno_atualizar_status', id: 'v9' } })
+  })
+
+  it('mostra o motivo se o servidor apagar o vídeo no acompanhamento', async () => {
+    abrir({
+      intervaloMs: 10,
+      respostas: { ...comUpload, aluno_atualizar_status: { data: { apagado: true, motivo: 'longo_demais' }, error: null } },
+    })
+    await screen.findByLabelText('Arquivo de vídeo')
+    await enviarVideo()
+    expect(await screen.findByRole('alert')).toHaveTextContent('passou de 1 minuto')
+  })
+
+  it('desiste depois do prazo (10 min no app; aqui 3 consultas)', async () => {
+    const { falso } = abrir({
+      intervaloMs: 10,
+      maxMs: 30,
+      respostas: { ...comUpload, aluno_atualizar_status: { data: { pronto: false, duracao_segundos: null }, error: null } },
+    })
+    await screen.findByLabelText('Arquivo de vídeo')
+    await enviarVideo()
+    await new Promise((r) => setTimeout(r, 200))
+    const consultas = falso.functions.invoke.mock.calls.filter((c) => c[1].body.acao === 'aluno_atualizar_status')
+    expect(consultas).toHaveLength(3)
+  })
+
+  it('não consulta sozinho se nenhum envio foi feito', async () => {
+    const { falso } = abrir({ intervaloMs: 10 })
+    await screen.findByLabelText('Arquivo de vídeo')
+    await new Promise((r) => setTimeout(r, 60))
+    expect(falso.functions.invoke).not.toHaveBeenCalled()
+  })
+})
+
+describe('MeusVideos: retirar a autorização', () => {
+  it('confirma, chama a função e volta a pedir a autorização', async () => {
+    const { falso } = abrir({
+      videos: [pronto],
+      respostas: { aluno_revogar_imagem: { data: { ok: true }, error: null } },
+    })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    await userEvent.click(await screen.findByRole('button', { name: 'Retirar autorização de imagem' }))
+    expect(vi.mocked(window.confirm).mock.calls[0][0]).toMatch(/Todos os seus vídeos serão apagados/)
+    expect(falso.functions.invoke).toHaveBeenCalledWith('videos', { body: { acao: 'aluno_revogar_imagem' } })
+    expect(await screen.findByRole('region', { name: 'Autorização de imagem' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Arquivo de vídeo')).not.toBeInTheDocument()
+  })
+
+  it('se o aluno cancelar, nada acontece', async () => {
+    const { falso } = abrir()
+    vi.spyOn(window, 'confirm').mockReturnValue(false)
+    await userEvent.click(await screen.findByRole('button', { name: 'Retirar autorização de imagem' }))
+    expect(falso.functions.invoke).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('Arquivo de vídeo')).toBeInTheDocument()
+  })
+
+  it('erro mantém a autorização e mostra a mensagem', async () => {
+    abrir({
+      respostas: { aluno_revogar_imagem: { data: null, error: { context: { json: async () => ({ erro: 'Não foi possível apagar os vídeos.' }) } } } },
+    })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    await userEvent.click(await screen.findByRole('button', { name: 'Retirar autorização de imagem' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Não foi possível apagar os vídeos.')
+    expect(screen.getByLabelText('Arquivo de vídeo')).toBeInTheDocument()
   })
 })
 

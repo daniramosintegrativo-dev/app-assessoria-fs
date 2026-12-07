@@ -5,7 +5,7 @@ import { enviarArquivo, envioTus, type EnvioTus, type UploadAutorizado } from '.
 
 // Versão do texto de autorização de imagem. Ao mudar o texto, mude aqui E numa
 // nova migração que recrie public.versao_imagem_atual(): todo aluno autoriza de novo.
-export const VERSAO_IMAGEM = '2026-12-07'
+export const VERSAO_IMAGEM = '2026-12-08'
 
 // Limites (D19). O servidor confere de novo, com folga (65 s, 200 MB).
 export const LIMITE_SEMANAL = 6
@@ -139,6 +139,10 @@ export const enviarVideoAluno = (
   aoProgresso: (porcentagem: number) => void,
   enviar: EnvioTus = envioTus,
 ) => enviarArquivo(arquivo, autorizacao.titulo, autorizacao, aoProgresso, enviar)
+
+// Retira a autorização: o servidor apaga TODOS os vídeos do aluno e limpa o aceite.
+export const revogarImagem = (cliente: SupabaseClient) =>
+  chamarVideos<{ ok: true }>(cliente, { acao: 'aluno_revogar_imagem' })
 
 export const MOTIVO_APAGADO_ALUNO = {
   longo_demais: 'O vídeo passou de 1 minuto e foi removido. Envie um vídeo mais curto.',

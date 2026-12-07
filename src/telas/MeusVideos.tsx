@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { marcar } from '../lib/pendencias'
-import { EMAIL_CONTATO } from '../lib/privacidade'
+import { EMAIL_CONTATO, RESPONSAVEL_DOCUMENTO, RESPONSAVEL_NOME } from '../lib/privacidade'
 import { envioTus, formatarDuracao, type EnvioTus } from '../lib/videos'
 import {
   apagarVideoAluno,
@@ -17,6 +17,7 @@ import {
   listarVideosAluno,
   MOTIVO_APAGADO_ALUNO,
   restantesNaSemana,
+  revogarImagem,
   situacaoAluno,
   validarDuracaoAluno,
   validarVideoAluno,
@@ -33,11 +34,16 @@ export default function MeusVideos({
   alunoId,
   enviar = envioTus,
   lerDuracao = lerDuracaoVideo,
+  intervaloMs = 15000,
+  maxMs = 10 * 60 * 1000,
 }: {
   cliente: SupabaseClient
   alunoId: string
   enviar?: EnvioTus
   lerDuracao?: (arquivo: File) => Promise<number | null>
+  // Depois do envio, consulta o status a cada 15 s por até 10 min (testes encurtam).
+  intervaloMs?: number
+  maxMs?: number
 }) {
   const [videos, setVideos] = useState<VideoAluno[]>([])
   const [autorizado, setAutorizado] = useState(false)
@@ -52,6 +58,9 @@ export default function MeusVideos({
   const [progresso, setProgresso] = useState<number | null>(null)
   const [ocupado, setOcupado] = useState<string | null>(null)
   const [player, setPlayer] = useState<string | null>(null)
+  // Vídeo recém-enviado cujo status é consultado sozinho.
+  const [acompanhando, setAcompanhando] = useState<string | null>(null)
+  const consultando = useRef(false)
 
   const carregar = useCallback(
     () =>
@@ -78,6 +87,28 @@ export default function MeusVideos({
 
   const restantes = restantesNaSemana(videos)
 
+  // Acompanha o vídeo recém-enviado: consulta o servidor até ficar pronto, ser
+  // apagado ou acabar o prazo (o webhook do Bunny também atualiza o banco).
+  useEffect(() => {
+    if (!acompanhando) return
+    let consultas = 0
+    const maximo = Math.ceil(maxMs / intervaloMs)
+    const timer = setInterval(async () => {
+      if (consultando.current) return
+      if (++consultas > maximo) return setAcompanhando(null)
+      consultando.current = true
+      const r = await atualizarStatusAluno(cliente, acompanhando)
+      consultando.current = false
+      if (!r.ok) return
+      if (r.dados.apagado) setErro(MOTIVO_APAGADO_ALUNO[r.dados.motivo])
+      else if (r.dados.pronto) setAviso('Pronto! O professor já pode assistir.')
+      else return
+      setAcompanhando(null)
+      await carregar()
+    }, intervaloMs)
+    return () => clearInterval(timer)
+  }, [acompanhando, cliente, carregar, intervaloMs, maxMs])
+
   async function autorizar() {
     setErro('')
     setOcupado('autorizar')
@@ -85,6 +116,20 @@ export default function MeusVideos({
     setOcupado(null)
     if (!r.ok) return setErro(r.erro)
     setAutorizado(true)
+  }
+
+  async function retirarAutorizacao() {
+    if (!window.confirm('Retirar a autorização de imagem? Todos os seus vídeos serão apagados (do app e do Bunny) e não dá para desfazer.')) return
+    setErro('')
+    setAviso('')
+    setOcupado('revogar')
+    const r = await revogarImagem(cliente)
+    setOcupado(null)
+    if (!r.ok) return setErro(r.erro)
+    setAcompanhando(null)
+    setPlayer(null)
+    setAutorizado(false)
+    await carregar()
   }
 
   async function enviarVideo(e: FormEvent) {
@@ -111,6 +156,7 @@ export default function MeusVideos({
       return setErro(`${r.erro} O vídeo ficou na lista como "Processando": apague e envie de novo.`)
     }
     setAviso('Vídeo enviado. Processando…')
+    setAcompanhando(criado.dados.id)
     setObservacao('')
     setArquivo(null)
     setChaveArquivo((c) => c + 1) // limpa o campo de arquivo
@@ -157,15 +203,20 @@ export default function MeusVideos({
       {!autorizado ? (
         <section className="caixa" aria-label="Autorização de imagem">
           <h3>Autorização de imagem</h3>
-          <p>Os vídeos que você enviar mostram a sua imagem. Eles servem só para o professor avaliar o seu treino.</p>
-          <p>Só você e o professor veem os vídeos.</p>
+          <p>Os vídeos que você enviar mostram sua imagem. Servem só para o professor avaliar seu treino. Só você e o professor veem.</p>
           <p>
-            Ficam guardados no Bunny (servidor na Alemanha, com cópias em São Paulo, nos EUA e em Singapura)
-            enquanto você for aluno.
+            Ficam guardados no Bunny (Alemanha, com cópias em São Paulo, EUA e Singapura) enquanto você for aluno;
+            quando você deixar de ser aluno, são apagados a pedido ou depois de 6 meses sem uso (a limpeza
+            automática ainda está sendo implantada).
           </p>
           <p>
-            Você pode apagar os seus vídeos quando quiser e pedir a exclusão de tudo pelo e-mail{' '}
-            {EMAIL_CONTATO}.
+            Você pode apagar seus vídeos e retirar esta autorização quando quiser; ao retirar, todos os seus vídeos
+            são apagados.
+          </p>
+          <p>Não fale nem mostre dados de saúde (dores, lesões, remédios) nos vídeos nem na observação.</p>
+          <p>
+            Responsável: {RESPONSAVEL_NOME} ({RESPONSAVEL_DOCUMENTO}), contato {EMAIL_CONTATO}. Veja também o aviso
+            de privacidade.
           </p>
           {erro && <p className="erro" role="alert">{erro}</p>}
           <button className="botao" type="button" disabled={ocupado === 'autorizar'} onClick={autorizar}>
@@ -185,7 +236,7 @@ export default function MeusVideos({
             <input key={chaveArquivo} type="file" accept="video/*" onChange={(e) => setArquivo(e.target.files?.[0] ?? null)} />
           </label>
           <label className="campo">
-            Observação (opcional, ex.: agachamento, 3ª série)
+            Observação (opcional) — não escreva dados de saúde
             <textarea maxLength={500} rows={2} value={observacao} onChange={(e) => setObservacao(e.target.value)} />
           </label>
           {progresso !== null && (
@@ -200,6 +251,9 @@ export default function MeusVideos({
           {erro && <p className="erro" role="alert">{erro}</p>}
           {aviso && <p role="status">{aviso}</p>}
           <button className="botao" type="submit" disabled={progresso !== null || restantes === 0}>Enviar vídeo</button>
+          <button className="botao botao--leve" type="button" disabled={ocupado === 'revogar' || progresso !== null} onClick={retirarAutorizacao}>
+            Retirar autorização de imagem
+          </button>
         </form>
       )}
 

@@ -251,9 +251,12 @@ async function lerParaAssistir(
 
 type Bunny = Pick<ReturnType<typeof criarBunny>, 'obterVideo' | 'apagarVideo'>
 type Tabela = 'videos' | 'videos_aluno'
+// O cliente de serviço do Supabase (só o que usamos; o módulo não importa o supabase-js).
+// deno-lint-ignore no-explicit-any
+type ClienteServico = { from: (tabela: string) => any }
 
 // 1º o Bunny (tolera "já não existe"); só depois a linha.
-async function removerVideo(admin: SupabaseClient, bunny: Bunny, tabela: Tabela, id: string, bunnyId: string) {
+async function removerVideo(admin: ClienteServico, bunny: Bunny, tabela: Tabela, id: string, bunnyId: string) {
   await bunny.apagarVideo(bunnyId)
   const { error } = await admin.from(tabela).delete().eq('id', id)
   return !error
@@ -266,7 +269,7 @@ type ResultadoSincronia =
 
 // Pergunta o estado ao Bunny: apaga (se passou do limite ou falhou) ou grava pronto/duração.
 async function sincronizarStatus(
-  admin: SupabaseClient,
+  admin: ClienteServico,
   bunny: Bunny,
   tabela: Tabela,
   id: string,
@@ -289,7 +292,7 @@ async function sincronizarStatus(
 // Varredura oportunista: vídeo de aluno que não ficou pronto em 2 h é um envio
 // abandonado (ou burla do limite): apaga no Bunny e no banco, no máximo 5 por vez.
 // O envio continua contando no limite semanal (envios_aluno).
-async function varrerPendentes(admin: SupabaseClient, bunny: Bunny, agora: Date): Promise<number> {
+async function varrerPendentes(admin: ClienteServico, bunny: Bunny, agora: Date): Promise<number> {
   const { data } = await admin
     .from('videos_aluno')
     .select('id, bunny_video_id')
@@ -311,7 +314,7 @@ async function varrerPendentes(admin: SupabaseClient, bunny: Bunny, agora: Date)
 // estado real ao Bunny e aplica as regras (limites do aluno ou do professor).
 async function processarAviso(
   corpo: unknown,
-  admin: SupabaseClient,
+  admin: ClienteServico,
   abrir: (biblioteca: Biblioteca) => Bunny | null,
   agora: Date,
 ): Promise<void> {
@@ -407,7 +410,7 @@ Deno.serve(async (req) => {
   const usuarioId = dadosUsuario.user.id
 
   // 2. Perfil pelo cliente de serviço (ignora o RLS: usar com cuidado).
-  const admin = createClient(url, servico, {
+  const admin: SupabaseClient = createClient(url, servico, {
     auth: { persistSession: false, autoRefreshToken: false },
   })
   const { data: quem } = await admin
