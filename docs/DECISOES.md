@@ -171,3 +171,16 @@ semana vai de segunda a domingo (fuso de São Paulo). No primeiro envio o aluno
 autoriza o uso da própria imagem (registro com data); pode apagar os próprios
 vídeos. Só o aluno e o professor veem. Ficam guardados (D4b), salvo a limpeza
 de 6 meses de inatividade (issue 18). Biblioteca Bunny `fisico-sagrado-feedback`.
+
+Detalhes técnicos (issue 12): o servidor confere de novo o que a tela confere,
+com folga: até 65 s (a tela recusa acima de 60 s) e 200 MB. Passou disso, ou
+falhou no Bunny, o vídeo é apagado (Bunny e banco) e o aluno vê o motivo.
+O limite semanal (6) é conferido no servidor por `videos_aluno_na_semana()`
+(segunda 00:00 a domingo, America/Sao_Paulo); a tela só mostra quantos restam.
+A autorização de imagem (versão 2026-12-07) é gravada só por `autorizar_imagem()`
+(perfil + histórico `autorizacoes_imagem`) e o servidor recusa o envio sem ela.
+O título do vídeo no Bunny é `aluno-<8 primeiros caracteres do id>-<data>`:
+nenhum nome nem e-mail vai ao Bunny. O professor só assiste (não apaga); a
+resposta em vídeo dele é a issue 13. Pendências: texto do aviso geral de
+privacidade ("No futuro, vídeos...") e apagar arquivos do Bunny na limpeza de
+6 meses/exclusão de conta (issue 18).
