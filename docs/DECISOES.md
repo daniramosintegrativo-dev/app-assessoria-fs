@@ -164,3 +164,10 @@ pronto (regra no banco); o player só embute endereço do Bunny. O aviso de
 privacidade passou a citar o Bunny (D16, versão 2026-11-30), porque o aluno
 envia dados de acesso ao assistir. Riscos aceitos e pendências (link já emitido
 vale até 2 h, CSP, vídeos órfãos) em `docs/SUPABASE.md`.
+
+## D19 — Vídeos do aluno (issue 12) (2026-12-07)
+Aluno envia vídeos de feedback de até 1 minuto, no máximo 6 por semana; a
+semana vai de segunda a domingo (fuso de São Paulo). No primeiro envio o aluno
+autoriza o uso da própria imagem (registro com data); pode apagar os próprios
+vídeos. Só o aluno e o professor veem. Ficam guardados (D4b), salvo a limpeza
+de 6 meses de inatividade (issue 18). Biblioteca Bunny `fisico-sagrado-feedback`.
