@@ -175,40 +175,46 @@ Para a issue 12 (vídeos do aluno), resolvido:
 - Pendente (issue 13): resposta em vídeo do professor ao aluno.
 - Limite semanal: cada envio é registrado em `envios_aluno` por
   `registrar_envio_aluno()` (com trava por aluno), ANTES de criar o vídeo no
-  Bunny. Apagar o vídeo não devolve a vaga. Se o Bunny falhar depois do
-  registro, o aluno perde uma vaga da semana (aceito; evita burla).
+  Bunny. Apagar o vídeo não devolve a vaga. Se o Bunny ou o insert
+  falharem depois do registro, a função devolve a vaga (`desfazer_envio_aluno()`).
 - Limites que não dependem do aluno: o webhook do Bunny (`bunny-webhook`) e a
-  varredura em toda chamada de `videos` apagam vídeo de aluno acima de 65 s ou
-  200 MB, com falha, ou que não ficou pronto em 2 h (até 5 por chamada). A
+  varredura em toda chamada autenticada de `videos` apagam vídeo de aluno acima de
+  65 s ou 200 MB ou com falha; a varredura também apaga o que continua em
+  processamento no Bunny depois de 2 h (até 5 por chamada, sempre consultando o
+  Bunny antes). A
   assinatura de upload do aluno vale 1 h (a do professor, 3 h). A tela também
   consulta o status a cada 15 s por até 10 min depois do envio.
 
 ## Webhook do Bunny (professor configura, 1 vez, nas DUAS bibliotecas)
 O Bunny avisa o app quando um vídeo muda de estado; assim o vídeo que passou do
-limite é apagado mesmo que o aluno feche o app. Passo a passo:
-1. Entre em bunny.net com a conta da assessoria, menu Stream.
-2. Abra a biblioteca `fisico-sagrado-aulas` (ID 821401).
-3. Procure a aba/seção de Webhooks (pode aparecer em "API" ou "Webhooks" na
+limite é apagado mesmo que o aluno feche o app. O endereço leva um segredo, para
+que ninguém mais consiga acionar a função. Passo a passo:
+1. Invente um segredo longo (30 letras e números, sem espaços), por exemplo
+   pelo gerador de senhas do celular. Anote-o.
+2. No Supabase: Edge Functions → Secrets → crie `BUNNY_WEBHOOK_SECRET` com
+   esse valor. Sem este secret, a função ignora todo aviso.
+3. Entre em bunny.net com a conta da assessoria, menu Stream.
+4. Abra a biblioteca `fisico-sagrado-aulas` (ID 821401).
+5. Procure a aba/seção de Webhooks (pode aparecer em "API" ou "Webhooks" na
    biblioteca; o nome pode variar) e preencha o campo "Webhook URL" com:
-   `https://mayocglxeoyxrmetmdbl.supabase.co/functions/v1/bunny-webhook`
-4. Salve.
-5. Repita os passos 2 a 4 na biblioteca `fisico-sagrado-feedback` (ID 821403),
+   `https://mayocglxeoyxrmetmdbl.supabase.co/functions/v1/bunny-webhook?k=<SEGREDO>`
+   (troque `<SEGREDO>` pelo valor do passo 1) e salve.
+6. Repita os passos 4 e 5 na biblioteca `fisico-sagrado-feedback` (ID 821403),
    com o MESMO endereço.
-Não precisa de senha nem chave: a função não confia no que o Bunny envia, só
-usa o aviso para saber qual vídeo olhar e pergunta o estado real à API do
-Bunny. Para testar: envie um vídeo de teste e confira se ele aparece como
-"Pronto" sem apertar "Atualizar status". (Não deu para conferir o formato exato
-do aviso do Bunny daqui, sem rede: `VideoLibraryId`, `VideoGuid` e `Status`.)
+A função compara o `?k=` com o secret; se faltar ou não bater, responde 200 sem
+fazer nada (nem banco, nem Bunny). Com o segredo certo ela não confia no corpo:
+usa o aviso só para saber qual vídeo olhar e pergunta o estado real à API do
+Bunny. Para testar: envie um vídeo de teste e veja se ele aparece como "Pronto"
+sem apertar "Atualizar status". (Não deu para conferir daqui o formato exato do
+aviso do Bunny: `VideoLibraryId`, `VideoGuid` e `Status`.)
+Sem o webhook nada quebra: o vídeo ainda fica pronto pelo acompanhamento da tela
+(a cada 15 s por até 10 min) e pela varredura em cada chamada autenticada da
+função `videos`, que agora consulta o Bunny antes de apagar qualquer coisa
+(pronto vira pronto; só o que continua em processamento depois de 2 h é apagado).
+O que o webhook acrescenta é apagar na hora o vídeo que passou de 65 s/200 MB
+quando o aluno fecha o app. A varredura NÃO roda no webhook.
 A função é publicada pelo workflow com `--no-verify-jwt` e `supabase/config.toml`
 (`verify_jwt = false`), pois o Bunny não tem login do Supabase.
-Para as issues 17/18 (LGPD):
-- Falta o caminho de exclusão definitiva do aluno (apagar conta e dados a pedido).
-Para depois:
-- Anotações (issue 07): a lista mostra no máximo 100 por treino (aluno) e 100 no
-  total (professor). Melhoria futura: paginação ("Ver mais antigas").
-- `senha_trocada()` poderia provar que a senha mudou (comparar hash). Hoje o impacto
-  é baixo: com troca pendente, `e_aluno_ativo()` é falso e nenhum conteúdo é liberado.
-- Professor pode desativar outro professor (aceitável com um professor só).
 
 ## Bunny Stream (vídeos, D3/D17) — configurado em 2026-11-29
 Duas bibliotecas (conta do e-mail da assessoria), região principal Frankfurt

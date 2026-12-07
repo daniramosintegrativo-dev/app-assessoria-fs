@@ -169,26 +169,40 @@ revoke execute on function public.videos_aluno_na_semana(uuid) from public, anon
 grant execute on function public.videos_aluno_na_semana(uuid) to service_role;
 
 -- Confere o limite e registra o envio de forma atômica (trava por aluno, para
--- dois envios simultâneos não passarem de 6). Devolve quantos ainda restam;
--- no 7º da semana levanta 'limite_semanal'. Só a Edge Function chama.
+-- dois envios simultâneos não passarem de 6). Devolve quantos ainda restam e o
+-- id do envio (para desfazer se o Bunny ou o insert falharem); no 7º da semana
+-- levanta 'limite_semanal'. Só a Edge Function chama.
 create function public.registrar_envio_aluno(aluno uuid)
-returns int
+returns table (restantes int, envio_id uuid)
 language plpgsql
 security definer
 set search_path = ''
 as $$
 declare
   usados int;
+  novo uuid;
 begin
   perform pg_advisory_xact_lock(hashtext(aluno::text));
   usados := public.videos_aluno_na_semana(aluno);
   if usados >= 6 then
     raise exception 'limite_semanal';
   end if;
-  insert into public.envios_aluno (aluno_id) values (aluno);
-  return 6 - usados - 1;
+  insert into public.envios_aluno (aluno_id) values (aluno) returning id into novo;
+  return query select 6 - usados - 1, novo;
 end;
 $$;
 
 revoke execute on function public.registrar_envio_aluno(uuid) from public, anon, authenticated;
 grant execute on function public.registrar_envio_aluno(uuid) to service_role;
+
+-- Devolve a vaga de um envio que não chegou a existir (falha do Bunny ou do
+-- insert). Só a Edge Function chama; repetir é inofensivo.
+create function public.desfazer_envio_aluno(envio uuid)
+returns void
+language sql
+security definer
+set search_path = ''
+as $$ delete from public.envios_aluno where id = envio $$;
+
+revoke execute on function public.desfazer_envio_aluno(uuid) from public, anon, authenticated;
+grant execute on function public.desfazer_envio_aluno(uuid) to service_role;

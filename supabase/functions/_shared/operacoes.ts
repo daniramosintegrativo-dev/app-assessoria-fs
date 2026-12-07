@@ -7,6 +7,7 @@ import {
   LIMITE_ALUNO,
   lerAvisoBunny,
   MAX_VARREDURA,
+  sha256Hex,
   type Biblioteca,
 } from './videos.ts'
 
@@ -50,9 +51,11 @@ export async function sincronizarStatus(
   return { pronto: avaliacao.pronto, duracao_segundos: avaliacao.duracao }
 }
 
-// Varredura oportunista: vídeo de aluno que não ficou pronto em 2 h é um envio
-// abandonado (ou burla do limite): apaga no Bunny e no banco, no máximo 5 por vez.
-// O envio continua contando no limite semanal (envios_aluno).
+// Varredura oportunista (só em chamadas autenticadas da função `videos`): vídeo de
+// aluno sem estar pronto há mais de 2 h. NUNCA apaga sem perguntar ao Bunny: se ele
+// diz que está pronto, só marca pronto (ou apaga se passou dos limites); se continua
+// em processamento, é envio abandonado e apaga. Falha na consulta: não apaga.
+// O envio continua contando no limite semanal (envios_aluno). No máximo 5 por vez.
 export async function varrerPendentes(admin: ClienteServico, bunny: Bunny, agora: Date): Promise<number> {
   const { data } = await admin
     .from('videos_aluno')
@@ -63,21 +66,24 @@ export async function varrerPendentes(admin: ClienteServico, bunny: Bunny, agora
   let apagados = 0
   for (const v of (data ?? []) as { id: string; bunny_video_id: string }[]) {
     try {
-      if (await removerVideo(admin, bunny, 'videos_aluno', v.id, v.bunny_video_id)) apagados++
+      const r = await sincronizarStatus(admin, bunny, 'videos_aluno', v.id, v.bunny_video_id, LIMITE_ALUNO)
+      if ('apagado' in r) apagados++
+      else if ('pronto' in r && !r.pronto && (await removerVideo(admin, bunny, 'videos_aluno', v.id, v.bunny_video_id))) {
+        apagados++
+      }
     } catch {
-      // Bunny fora do ar: tenta de novo na próxima chamada.
+      // Bunny fora do ar: não apaga nada; tenta de novo na próxima chamada.
     }
   }
   return apagados
 }
 
-// Webhook do Bunny: o corpo só diz QUAL vídeo olhar. Acha a linha, pergunta o
+// Aviso do Bunny: o corpo só diz QUAL vídeo olhar. Acha a linha, pergunta o
 // estado real ao Bunny e aplica as regras (limites do aluno ou do professor).
 export async function processarAviso(
   corpo: unknown,
   admin: ClienteServico,
   abrir: (biblioteca: Biblioteca) => Bunny | null,
-  agora: Date,
 ): Promise<void> {
   const aviso = lerAvisoBunny(corpo)
   if (aviso) {
@@ -88,6 +94,30 @@ export async function processarAviso(
       await sincronizarStatus(admin, bunny, tabela, linha.id, aviso.guid, tabela === 'videos_aluno' ? LIMITE_ALUNO : undefined)
     }
   }
-  const feedback = abrir('feedback')
-  if (feedback) await varrerPendentes(admin, feedback, agora)
+}
+
+// Comparação do segredo da URL (?k=) sem revelar, pelo tempo, onde diferem:
+// compara os SHA-256 byte a byte, sempre até o fim. Sem segredo, nunca confere.
+export async function segredoConfere(recebido: string | null, esperado: string | undefined): Promise<boolean> {
+  if (!recebido || !esperado) return false
+  const a = await sha256Hex(recebido)
+  const b = await sha256Hex(esperado)
+  let diferenca = 0
+  for (let i = 0; i < a.length; i++) diferenca |= a.charCodeAt(i) ^ b.charCodeAt(i)
+  return diferenca === 0
+}
+
+// Entrada do webhook: sem o segredo certo na URL não faz NADA (não lê o corpo,
+// não abre banco nem Bunny). Com ele, trata o corpo só como aviso.
+export async function processarWebhook(opcoes: {
+  k: string | null
+  esperado: string | undefined
+  lerCorpo: () => Promise<unknown>
+  criarAdmin: () => ClienteServico | null
+  abrir: (biblioteca: Biblioteca) => Bunny | null
+}): Promise<void> {
+  if (!(await segredoConfere(opcoes.k, opcoes.esperado))) return
+  const admin = opcoes.criarAdmin()
+  if (!admin) return
+  await processarAviso(await opcoes.lerCorpo(), admin, opcoes.abrir)
 }

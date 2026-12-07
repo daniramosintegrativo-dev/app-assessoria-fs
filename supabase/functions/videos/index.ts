@@ -175,25 +175,49 @@ Deno.serve(async (req) => {
       }
       // Confere e registra o envio de uma vez (trava por aluno). O registro não é
       // desfeito ao apagar o vídeo: apagar não devolve a vaga.
-      const { error: erroEnvio } = await admin.rpc('registrar_envio_aluno', { aluno: usuarioId })
+      const { data: envio, error: erroEnvio } = await admin.rpc('registrar_envio_aluno', { aluno: usuarioId })
       if (erroEnvio) {
         if (erroEnvio.message?.includes('limite_semanal')) {
           return responder({ erro: 'Você já enviou 6 vídeos esta semana.' }, 429)
         }
         return responder({ erro: 'Erro inesperado.' }, 500)
       }
+      // Se o Bunny ou o insert falharem daqui em diante, o envio não existiu: devolve a vaga.
+      const envioId = (envio as { envio_id?: string }[] | null)?.[0]?.envio_id
+      const devolverVaga = async () => {
+        if (!envioId) return
+        try {
+          await admin.rpc('desfazer_envio_aluno', { envio: envioId })
+        } catch {
+          // Sem a devolução o aluno perde uma vaga da semana; melhor que falhar duas vezes.
+        }
+      }
       const api = abrirBunny('feedback')
-      if (!api) return responder({ erro: 'Servidor mal configurado.' }, 500)
+      if (!api) {
+        await devolverVaga()
+        return responder({ erro: 'Servidor mal configurado.' }, 500)
+      }
       const titulo = tituloAluno(usuarioId, new Date())
-      const bunnyId = await api.bunny.criarVideo(titulo)
-      const { data: linha, error } = await admin
-        .from('videos_aluno')
-        .insert({ aluno_id: usuarioId, bunny_video_id: bunnyId, observacao: pedido.observacao })
-        .select('id')
-        .single()
-      if (error || !linha) {
-        // Não deixa vídeo órfão no Bunny.
-        await api.bunny.apagarVideo(bunnyId).catch(() => {})
+      let bunnyId: string
+      let linha: { id: string } | null
+      try {
+        bunnyId = await api.bunny.criarVideo(titulo)
+        const r = await admin
+          .from('videos_aluno')
+          .insert({ aluno_id: usuarioId, bunny_video_id: bunnyId, observacao: pedido.observacao })
+          .select('id')
+          .single()
+        linha = r.error ? null : r.data
+        if (!linha) {
+          // Não deixa vídeo órfão no Bunny.
+          await api.bunny.apagarVideo(bunnyId).catch(() => {})
+        }
+      } catch (e) {
+        await devolverVaga()
+        throw e
+      }
+      if (!linha) {
+        await devolverVaga()
         return responder({ erro: 'Não foi possível criar o vídeo.' }, 500)
       }
       return respostaUpload(api.lib, api.chaveApi, bunnyId, linha.id, PRAZO_UPLOAD_ALUNO, { titulo })

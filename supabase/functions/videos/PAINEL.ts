@@ -289,9 +289,11 @@ async function sincronizarStatus(
   return { pronto: avaliacao.pronto, duracao_segundos: avaliacao.duracao }
 }
 
-// Varredura oportunista: vídeo de aluno que não ficou pronto em 2 h é um envio
-// abandonado (ou burla do limite): apaga no Bunny e no banco, no máximo 5 por vez.
-// O envio continua contando no limite semanal (envios_aluno).
+// Varredura oportunista (só em chamadas autenticadas da função `videos`): vídeo de
+// aluno sem estar pronto há mais de 2 h. NUNCA apaga sem perguntar ao Bunny: se ele
+// diz que está pronto, só marca pronto (ou apaga se passou dos limites); se continua
+// em processamento, é envio abandonado e apaga. Falha na consulta: não apaga.
+// O envio continua contando no limite semanal (envios_aluno). No máximo 5 por vez.
 async function varrerPendentes(admin: ClienteServico, bunny: Bunny, agora: Date): Promise<number> {
   const { data } = await admin
     .from('videos_aluno')
@@ -302,21 +304,24 @@ async function varrerPendentes(admin: ClienteServico, bunny: Bunny, agora: Date)
   let apagados = 0
   for (const v of (data ?? []) as { id: string; bunny_video_id: string }[]) {
     try {
-      if (await removerVideo(admin, bunny, 'videos_aluno', v.id, v.bunny_video_id)) apagados++
+      const r = await sincronizarStatus(admin, bunny, 'videos_aluno', v.id, v.bunny_video_id, LIMITE_ALUNO)
+      if ('apagado' in r) apagados++
+      else if ('pronto' in r && !r.pronto && (await removerVideo(admin, bunny, 'videos_aluno', v.id, v.bunny_video_id))) {
+        apagados++
+      }
     } catch {
-      // Bunny fora do ar: tenta de novo na próxima chamada.
+      // Bunny fora do ar: não apaga nada; tenta de novo na próxima chamada.
     }
   }
   return apagados
 }
 
-// Webhook do Bunny: o corpo só diz QUAL vídeo olhar. Acha a linha, pergunta o
+// Aviso do Bunny: o corpo só diz QUAL vídeo olhar. Acha a linha, pergunta o
 // estado real ao Bunny e aplica as regras (limites do aluno ou do professor).
 async function processarAviso(
   corpo: unknown,
   admin: ClienteServico,
   abrir: (biblioteca: Biblioteca) => Bunny | null,
-  agora: Date,
 ): Promise<void> {
   const aviso = lerAvisoBunny(corpo)
   if (aviso) {
@@ -327,8 +332,32 @@ async function processarAviso(
       await sincronizarStatus(admin, bunny, tabela, linha.id, aviso.guid, tabela === 'videos_aluno' ? LIMITE_ALUNO : undefined)
     }
   }
-  const feedback = abrir('feedback')
-  if (feedback) await varrerPendentes(admin, feedback, agora)
+}
+
+// Comparação do segredo da URL (?k=) sem revelar, pelo tempo, onde diferem:
+// compara os SHA-256 byte a byte, sempre até o fim. Sem segredo, nunca confere.
+async function segredoConfere(recebido: string | null, esperado: string | undefined): Promise<boolean> {
+  if (!recebido || !esperado) return false
+  const a = await sha256Hex(recebido)
+  const b = await sha256Hex(esperado)
+  let diferenca = 0
+  for (let i = 0; i < a.length; i++) diferenca |= a.charCodeAt(i) ^ b.charCodeAt(i)
+  return diferenca === 0
+}
+
+// Entrada do webhook: sem o segredo certo na URL não faz NADA (não lê o corpo,
+// não abre banco nem Bunny). Com ele, trata o corpo só como aviso.
+async function processarWebhook(opcoes: {
+  k: string | null
+  esperado: string | undefined
+  lerCorpo: () => Promise<unknown>
+  criarAdmin: () => ClienteServico | null
+  abrir: (biblioteca: Biblioteca) => Bunny | null
+}): Promise<void> {
+  if (!(await segredoConfere(opcoes.k, opcoes.esperado))) return
+  const admin = opcoes.criarAdmin()
+  if (!admin) return
+  await processarAviso(await opcoes.lerCorpo(), admin, opcoes.abrir)
 }
 
 // ---- videos/index.ts ----
@@ -492,25 +521,49 @@ Deno.serve(async (req) => {
       }
       // Confere e registra o envio de uma vez (trava por aluno). O registro não é
       // desfeito ao apagar o vídeo: apagar não devolve a vaga.
-      const { error: erroEnvio } = await admin.rpc('registrar_envio_aluno', { aluno: usuarioId })
+      const { data: envio, error: erroEnvio } = await admin.rpc('registrar_envio_aluno', { aluno: usuarioId })
       if (erroEnvio) {
         if (erroEnvio.message?.includes('limite_semanal')) {
           return responder({ erro: 'Você já enviou 6 vídeos esta semana.' }, 429)
         }
         return responder({ erro: 'Erro inesperado.' }, 500)
       }
+      // Se o Bunny ou o insert falharem daqui em diante, o envio não existiu: devolve a vaga.
+      const envioId = (envio as { envio_id?: string }[] | null)?.[0]?.envio_id
+      const devolverVaga = async () => {
+        if (!envioId) return
+        try {
+          await admin.rpc('desfazer_envio_aluno', { envio: envioId })
+        } catch {
+          // Sem a devolução o aluno perde uma vaga da semana; melhor que falhar duas vezes.
+        }
+      }
       const api = abrirBunny('feedback')
-      if (!api) return responder({ erro: 'Servidor mal configurado.' }, 500)
+      if (!api) {
+        await devolverVaga()
+        return responder({ erro: 'Servidor mal configurado.' }, 500)
+      }
       const titulo = tituloAluno(usuarioId, new Date())
-      const bunnyId = await api.bunny.criarVideo(titulo)
-      const { data: linha, error } = await admin
-        .from('videos_aluno')
-        .insert({ aluno_id: usuarioId, bunny_video_id: bunnyId, observacao: pedido.observacao })
-        .select('id')
-        .single()
-      if (error || !linha) {
-        // Não deixa vídeo órfão no Bunny.
-        await api.bunny.apagarVideo(bunnyId).catch(() => {})
+      let bunnyId: string
+      let linha: { id: string } | null
+      try {
+        bunnyId = await api.bunny.criarVideo(titulo)
+        const r = await admin
+          .from('videos_aluno')
+          .insert({ aluno_id: usuarioId, bunny_video_id: bunnyId, observacao: pedido.observacao })
+          .select('id')
+          .single()
+        linha = r.error ? null : r.data
+        if (!linha) {
+          // Não deixa vídeo órfão no Bunny.
+          await api.bunny.apagarVideo(bunnyId).catch(() => {})
+        }
+      } catch (e) {
+        await devolverVaga()
+        throw e
+      }
+      if (!linha) {
+        await devolverVaga()
         return responder({ erro: 'Não foi possível criar o vídeo.' }, 500)
       }
       return respostaUpload(api.lib, api.chaveApi, bunnyId, linha.id, PRAZO_UPLOAD_ALUNO, { titulo })

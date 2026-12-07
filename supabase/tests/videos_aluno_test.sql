@@ -340,11 +340,13 @@ reset role;
 delete from public.envios_aluno;
 set role service_role;
 do $$
-declare restantes int;
+declare restantes int; id_envio uuid;
 begin
   for i in 1..6 loop
-    restantes := public.registrar_envio_aluno('00000000-0000-0000-0000-0000000002f2');
+    select r.restantes, r.envio_id into restantes, id_envio
+      from public.registrar_envio_aluno('00000000-0000-0000-0000-0000000002f2') r;
     assert restantes = 6 - i, 'restantes deveria ser ' || (6 - i) || ', veio ' || restantes;
+    assert id_envio is not null, 'deveria devolver o id do envio';
   end loop;
   begin
     perform public.registrar_envio_aluno('00000000-0000-0000-0000-0000000002f2');
@@ -354,8 +356,37 @@ begin
   end;
   assert public.videos_aluno_na_semana('00000000-0000-0000-0000-0000000002f2') = 6, 'recusa não registra';
   -- Outro aluno não é afetado.
-  assert public.registrar_envio_aluno('00000000-0000-0000-0000-0000000002f1') = 5, 'f1 tem a própria conta';
+  select r.restantes, r.envio_id into restantes, id_envio
+    from public.registrar_envio_aluno('00000000-0000-0000-0000-0000000002f1') r;
+  assert restantes = 5, 'f1 tem a própria conta';
   assert public.videos_aluno_na_semana('00000000-0000-0000-0000-0000000002f1') = 1, 'f1 tem 1';
+
+  -- Desfazer o envio (falha no Bunny/insert) devolve a vaga; repetir é inofensivo.
+  perform public.desfazer_envio_aluno(id_envio);
+  assert public.videos_aluno_na_semana('00000000-0000-0000-0000-0000000002f1') = 0, 'desfazer devolve a vaga';
+  perform public.desfazer_envio_aluno(id_envio);
+  assert public.videos_aluno_na_semana('00000000-0000-0000-0000-0000000002f2') = 6, 'desfazer não mexe nos de outros';
+end $$;
+reset role;
+
+-- 12b. desfazer_envio_aluno é só do servidor.
+set role authenticated;
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000002f2"}';
+do $$ begin
+  begin
+    perform public.desfazer_envio_aluno(gen_random_uuid());
+    raise exception 'app não deveria desfazer envio';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+reset role;
+set role anon;
+do $$ begin
+  begin
+    perform public.desfazer_envio_aluno(gen_random_uuid());
+    raise exception 'anon não deveria desfazer envio';
+  exception when insufficient_privilege then null;
+  end;
 end $$;
 reset role;
 
