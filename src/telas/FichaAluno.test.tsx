@@ -17,6 +17,22 @@ function abrir(treinos: Treino[] = [], falhaTreinos = false, semEfeitoTreinos = 
 
 afterEach(() => vi.restoreAllMocks())
 
+describe('FichaAluno: vídeos do aluno', () => {
+  it('mostra a seção "Vídeos do aluno" só com os vídeos dele', async () => {
+    const { cliente } = criarClienteFalso({
+      videosAluno: [
+        { id: 'v1', aluno_id: 'id-ana', observacao: 'agachamento', pronto: true, duracao_segundos: 30, criado_em: '2026-12-08T12:00:00Z' },
+        { id: 'v2', aluno_id: 'outro', observacao: 'de outro', pronto: true, duracao_segundos: 30, criado_em: '2026-12-08T12:00:00Z' },
+      ],
+    })
+    render(<FichaAluno cliente={cliente} aluno={ana} aoVoltar={vi.fn()} />)
+    expect(await screen.findByRole('heading', { name: 'Vídeos do aluno' })).toBeInTheDocument()
+    expect(await screen.findByText('agachamento')).toBeInTheDocument()
+    expect(screen.queryByText('de outro')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Apagar' })).not.toBeInTheDocument()
+  })
+})
+
 describe('FichaAluno', () => {
   it('mostra o título, os treinos existentes em ordem e o botão Voltar', async () => {
     const { voltar } = abrir([

@@ -50,6 +50,18 @@ describe('App', () => {
     expect(screen.getByRole('tab', { name: 'Consciência' })).toBeInTheDocument()
   })
 
+  it('aluno ativo vê a seção "Meus vídeos para o professor" e o professor não', async () => {
+    abrir({ sessao: true, perfil: aluno })
+    expect(await screen.findByRole('heading', { name: 'Meus vídeos para o professor' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Autorização de imagem' })).toBeInTheDocument()
+  })
+
+  it('professor não vê a seção de vídeos do aluno na tela inicial', async () => {
+    abrir({ sessao: true, perfil: professor })
+    await screen.findByRole('button', { name: 'Cadastrar aluno' })
+    expect(screen.queryByRole('heading', { name: 'Meus vídeos para o professor' })).not.toBeInTheDocument()
+  })
+
   it('aluno ativo vê "Olá", a própria ficha e não vê a área do professor', async () => {
     abrir({ sessao: true, perfil: aluno, treinos: [{ letra: 'A', texto: 'agachamento' }] })
     expect(await screen.findByRole('heading', { name: 'Olá, Carla' })).toBeInTheDocument()

@@ -6,6 +6,7 @@ import { VERSAO_PRIVACIDADE } from './lib/privacidade'
 import { supabase } from './lib/supabase'
 import AreaProfessor from './telas/AreaProfessor'
 import Login from './telas/Login'
+import MeusVideos from './telas/MeusVideos'
 import MinhaFicha from './telas/MinhaFicha'
 import Privacidade from './telas/Privacidade'
 import TrocaSenha from './telas/TrocaSenha'
@@ -83,6 +84,7 @@ function Logado({ cliente, sessao }: { cliente: SupabaseClient; sessao: Session 
         <h1>Olá, {perfil.nome}</h1>
         <MinhaFicha cliente={cliente} alunoId={idUsuario} />
         <VideosAluno cliente={cliente} />
+        <MeusVideos cliente={cliente} alunoId={idUsuario} />
       </section>
     )
   }

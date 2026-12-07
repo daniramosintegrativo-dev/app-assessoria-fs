@@ -145,3 +145,8 @@ export const MOTIVO_APAGADO_ALUNO = {
   grande_demais: 'O vídeo passou de 200 MB e foi removido. Grave em qualidade menor e envie de novo.',
   falha: 'O processamento do vídeo falhou e ele foi removido. Envie de novo.',
 } as const
+
+// Data para a tela (dia/mês/ano, horário de São Paulo).
+export const formatarData = (iso: string) => new Date(iso).toLocaleDateString('pt-BR', { timeZone: FUSO })
+
+export const situacaoAluno = (v: VideoAluno) => (v.pronto ? 'Pronto' : 'Processando')
