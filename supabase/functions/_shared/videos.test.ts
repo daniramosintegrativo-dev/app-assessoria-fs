@@ -1,15 +1,20 @@
-import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { describe, expect, it, vi } from 'vitest'
 import {
   assinaturaUpload,
   avaliarStatus,
   BIBLIOTECAS,
   ehBiblioteca,
+  corteVarredura,
+  lerAvisoBunny,
+  lerParaAssistir,
   LIMITE_ALUNO,
   LIMITE_BYTES,
   LIMITE_SEMANAL,
   lerPedido,
   PRAZO_LINK,
   PRAZO_UPLOAD,
+  PRAZO_UPLOAD_ALUNO,
   sha256Hex,
   statusPronto,
   tituloAluno,
@@ -134,6 +139,10 @@ describe('lerPedido', () => {
     }
   })
 
+  it('aluno_revogar_imagem não precisa de dados', () => {
+    expect(lerPedido({ acao: 'aluno_revogar_imagem' })).toEqual({ ok: true, pedido: { acao: 'aluno_revogar_imagem' } })
+  })
+
   it('recusa corpo que não é objeto e ação desconhecida', () => {
     for (const corpo of [null, 'x', 3, [], { acao: 'hackear' }, {}]) {
       expect(lerPedido(corpo).ok).toBe(false)
@@ -156,6 +165,11 @@ describe('tituloAluno', () => {
 })
 
 describe('prazos e limites', () => {
+  it('a assinatura de upload do aluno vale 1 h; a do professor, 3 h', () => {
+    expect(PRAZO_UPLOAD_ALUNO).toBe(3600)
+    expect(PRAZO_UPLOAD).toBe(3 * 3600)
+  })
+
   it('aluno: 6 por semana, 65 s e 200 MB', () => {
     expect(LIMITE_SEMANAL).toBe(6)
     expect(LIMITE_ALUNO).toEqual({ maxBytes: 200 * 1024 ** 2, maxSegundos: 65 })
@@ -230,5 +244,67 @@ describe('avaliarStatus com os limites do aluno', () => {
 
   it('sem limites (professor) a duração não apaga', () => {
     expect(avaliarStatus({ ...info, length: 5000 }).apagar).toBe(false)
+  })
+})
+
+describe('lerAvisoBunny (o corpo do webhook é só um aviso)', () => {
+  const aviso = { VideoLibraryId: 821403, VideoGuid: ID, Status: 3 }
+
+  it('aceita o formato do Bunny e acha a biblioteca pelo ID', () => {
+    expect(lerAvisoBunny(aviso)).toEqual({ biblioteca: 'feedback', guid: ID })
+    expect(lerAvisoBunny({ ...aviso, VideoLibraryId: '821401' })).toEqual({ biblioteca: 'aulas', guid: ID })
+  })
+
+  it('recusa corpo malformado, biblioteca desconhecida e guid que não é UUID', () => {
+    for (const corpo of [null, 'x', 3, [], {}, { ...aviso, VideoLibraryId: 999 }, { ...aviso, VideoGuid: 'abc' },
+      { ...aviso, VideoGuid: 5 }, { ...aviso, Status: 'x' }, { VideoLibraryId: 821403, VideoGuid: ID }]) {
+      expect(lerAvisoBunny(corpo)).toBeNull()
+    }
+  })
+})
+
+describe('corteVarredura', () => {
+  it('é 2 h antes de agora, em ISO', () => {
+    expect(corteVarredura(new Date('2026-12-08T12:00:00Z'))).toBe('2026-12-08T10:00:00.000Z')
+  })
+})
+
+describe('lerParaAssistir (sempre pelo leitor recebido)', () => {
+  function leitorFalso(linha: unknown) {
+    const consultas: unknown[][] = []
+    const leitor = {
+      from: vi.fn((tabela: string) => ({
+        select: (colunas: string) => ({
+          eq: (coluna: string, valor: string) => {
+            consultas.push([tabela, colunas, coluna, valor])
+            return { maybeSingle: async () => ({ data: linha }) }
+          },
+        }),
+      })),
+    }
+    return { leitor, consultas }
+  }
+
+  it('assistir lê videos e usa a biblioteca da linha', async () => {
+    const { leitor, consultas } = leitorFalso({ bunny_video_id: ID, biblioteca: 'aulas', pronto: true })
+    expect(await lerParaAssistir(leitor, 'assistir', 'v1')).toEqual({ bunny_video_id: ID, biblioteca: 'aulas', pronto: true })
+    expect(consultas).toEqual([['videos', 'bunny_video_id, biblioteca, pronto', 'id', 'v1']])
+  })
+
+  it('assistir_aluno lê videos_aluno e a biblioteca é a de feedback', async () => {
+    const { leitor, consultas } = leitorFalso({ bunny_video_id: ID, pronto: false })
+    expect(await lerParaAssistir(leitor, 'assistir_aluno', 'v2')).toEqual({ bunny_video_id: ID, biblioteca: 'feedback', pronto: false })
+    expect(consultas).toEqual([['videos_aluno', 'bunny_video_id, pronto', 'id', 'v2']])
+  })
+
+  it('sem linha (o RLS escondeu) ou biblioteca inválida: null', async () => {
+    expect(await lerParaAssistir(leitorFalso(null).leitor, 'assistir', 'v1')).toBeNull()
+    expect(await lerParaAssistir(leitorFalso({ bunny_video_id: ID, biblioteca: 'constructor', pronto: true }).leitor, 'assistir', 'v1')).toBeNull()
+  })
+
+  it('o handler passa o cliente DO USUÁRIO (nunca o admin) para assistir e assistir_aluno', () => {
+    const fonte = readFileSync('supabase/functions/videos/index.ts', 'utf8')
+    expect(fonte).toMatch(/lerParaAssistir\(cliente,/)
+    expect(fonte).not.toMatch(/lerParaAssistir\(admin/)
   })
 })

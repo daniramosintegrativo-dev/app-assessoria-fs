@@ -1,0 +1,4 @@
+# Só o que o repositório precisa fixar. O Bunny não tem token do Supabase,
+# então o webhook roda sem verificação de JWT (o corpo é tratado só como aviso).
+[functions.bunny-webhook]
+verify_jwt = false

@@ -7,7 +7,8 @@ const pasta = 'supabase/functions'
 // Cada função e os módulos de _shared que ela usa (na ordem de colagem).
 const funcoes = [
   { nome: 'gerenciar-aluno', compartilhados: ['aluno'] },
-  { nome: 'videos', compartilhados: ['bunny', 'videos'] },
+  { nome: 'videos', compartilhados: ['bunny', 'videos', 'operacoes'] },
+  { nome: 'bunny-webhook', compartilhados: ['bunny', 'videos', 'operacoes'] },
 ]
 
 // Tira os imports (inclusive os de várias linhas) e os "export".

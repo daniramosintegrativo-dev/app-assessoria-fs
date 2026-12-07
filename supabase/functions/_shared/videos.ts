@@ -17,6 +17,8 @@ export const ehBiblioteca = (valor: unknown): valor is Biblioteca =>
 
 // Prazos (segundos): assinatura de upload e link do player.
 export const PRAZO_UPLOAD = 3 * 60 * 60
+// O aluno tem 1 h (vídeo de até 1 minuto); sobra tempo mesmo em rede fraca.
+export const PRAZO_UPLOAD_ALUNO = 60 * 60
 export const PRAZO_LINK = 2 * 60 * 60
 
 // Maior arquivo aceito (o mesmo limite vale na tela do professor).
@@ -26,6 +28,12 @@ export const LIMITE_BYTES = 4 * 1024 ** 3
 // (65 s no servidor: folga para a duração que o Bunny mede).
 export const LIMITE_SEMANAL = 6
 export const LIMITE_ALUNO = { maxBytes: 200 * 1024 ** 2, maxSegundos: 65 }
+
+// Vídeo de aluno que não ficou pronto em 2 h é apagado (envio abandonado).
+export const PRAZO_VARREDURA = 2 * 60 * 60
+export const MAX_VARREDURA = 5
+export const corteVarredura = (agora: Date): string =>
+  new Date(agora.getTime() - PRAZO_VARREDURA * 1000).toISOString()
 
 export type Avaliacao =
   | { apagar: false; pronto: boolean; duracao: number | null }
@@ -92,6 +100,7 @@ const FORMATO_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 export type Pedido =
   | { acao: 'criar_upload'; titulo: string; descricao: string; prateleira: Prateleira }
   | { acao: 'aluno_criar_upload'; observacao: string }
+  | { acao: 'aluno_revogar_imagem' }
   | {
       acao: 'atualizar_status' | 'apagar' | 'assistir' | 'aluno_atualizar_status' | 'aluno_apagar' | 'assistir_aluno'
       id: string
@@ -126,6 +135,8 @@ export function lerPedido(corpo: unknown): ResultadoPedido {
       }
       return { ok: true, pedido: { acao: 'aluno_criar_upload', observacao: observacao.trim() } }
     }
+    case 'aluno_revogar_imagem':
+      return { ok: true, pedido: { acao: 'aluno_revogar_imagem' } }
     case 'atualizar_status':
     case 'apagar':
     case 'assistir':
@@ -139,4 +150,40 @@ export function lerPedido(corpo: unknown): ResultadoPedido {
     default:
       return { ok: false, erro: 'Ação desconhecida.' }
   }
+}
+
+// Aviso do webhook do Bunny: {VideoLibraryId, VideoGuid, Status}. O corpo é só um
+// AVISO (qualquer um pode mandar): daqui sai apenas qual vídeo olhar; o estado
+// real vem da API do Bunny. null = formato inválido ou biblioteca desconhecida.
+export function lerAvisoBunny(corpo: unknown): { biblioteca: Biblioteca; guid: string } | null {
+  if (typeof corpo !== 'object' || corpo === null || Array.isArray(corpo)) return null
+  const c = corpo as Record<string, unknown>
+  if (typeof c.VideoGuid !== 'string' || !FORMATO_UUID.test(c.VideoGuid)) return null
+  if (typeof c.Status !== 'number') return null
+  if (typeof c.VideoLibraryId !== 'number' && typeof c.VideoLibraryId !== 'string') return null
+  const id = String(c.VideoLibraryId)
+  const biblioteca = (Object.keys(BIBLIOTECAS) as Biblioteca[]).find((nome) => BIBLIOTECAS[nome].id === id)
+  return biblioteca ? { biblioteca, guid: c.VideoGuid } : null
+}
+
+// Leitura para assistir: SEMPRE pelo leitor recebido, que o handler faz ser o
+// cliente DO USUÁRIO (o RLS decide quem vê). Nunca passe o cliente de serviço.
+// deno-lint-ignore no-explicit-any
+export type LeitorVideos = { from: (tabela: string) => any }
+
+export async function lerParaAssistir(
+  leitor: LeitorVideos,
+  acao: 'assistir' | 'assistir_aluno',
+  id: string,
+): Promise<{ bunny_video_id: string; biblioteca: Biblioteca; pronto: boolean } | null> {
+  const aluno = acao === 'assistir_aluno'
+  const { data } = await leitor
+    .from(aluno ? 'videos_aluno' : 'videos')
+    .select(aluno ? 'bunny_video_id, pronto' : 'bunny_video_id, biblioteca, pronto')
+    .eq('id', id)
+    .maybeSingle()
+  if (!data) return null
+  const biblioteca = aluno ? 'feedback' : data.biblioteca
+  if (!ehBiblioteca(biblioteca)) return null
+  return { bunny_video_id: data.bunny_video_id, biblioteca, pronto: data.pronto }
 }
