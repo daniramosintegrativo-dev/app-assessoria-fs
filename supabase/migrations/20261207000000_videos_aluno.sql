@@ -7,8 +7,11 @@
 -- - Vê o dono (aluno ativo) e o professor. Mais ninguém.
 -- - Antes do 1º envio o aluno autoriza o uso da própria imagem; a versão e a
 --   data ficam no perfil e cada autorização entra num histórico.
--- - Limite de 6 vídeos por semana (segunda a domingo, America/Sao_Paulo),
---   conferido pela Edge Function com videos_aluno_na_semana().
+-- - Limite de 6 ENVIOS por semana (segunda a domingo, America/Sao_Paulo),
+--   registrado em envios_aluno por registrar_envio_aluno(): apagar o vídeo
+--   não devolve a vaga.
+-- - O aluno pode retirar a autorização (revogar_imagem()); a Edge Function
+--   apaga todos os vídeos dele.
 
 create table public.videos_aluno (
   id uuid primary key default gen_random_uuid(),
@@ -51,7 +54,7 @@ returns text
 language sql
 stable
 set search_path = ''
-as $$ select '2026-12-07'::text $$;
+as $$ select '2026-12-08'::text $$;
 
 revoke execute on function public.versao_imagem_atual() from public, anon;
 grant execute on function public.versao_imagem_atual() to authenticated, service_role;
@@ -61,7 +64,9 @@ create table public.autorizacoes_imagem (
   id uuid primary key default gen_random_uuid(),
   aluno_id uuid not null references public.perfis (id) on delete cascade,
   versao text not null,
-  autorizado_em timestamptz not null default now()
+  autorizado_em timestamptz not null default now(),
+  -- true = o aluno retirou a autorização (a versão é a que ele tinha).
+  revogada boolean not null default false
 );
 alter table public.autorizacoes_imagem enable row level security;
 revoke all on table public.autorizacoes_imagem from anon, authenticated;
@@ -96,7 +101,51 @@ $$;
 revoke execute on function public.autorizar_imagem(text) from public, anon;
 grant execute on function public.autorizar_imagem(text) to authenticated;
 
--- Quantos vídeos o aluno enviou na semana corrente (segunda 00:00 em
+-- Retira a autorização do próprio aluno ativo: limpa o perfil e grava a
+-- revogação no histórico. Quem nunca autorizou: nada a fazer.
+-- (A Edge Function apaga os vídeos dele antes de chamar esta função.)
+create function public.revogar_imagem()
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  antiga text;
+begin
+  if not public.e_aluno_ativo() then
+    raise exception 'só aluno ativo pode retirar a autorização de imagem';
+  end if;
+  select imagem_versao into antiga from public.perfis where id = auth.uid();
+  if antiga is null then
+    return;
+  end if;
+  update public.perfis
+    set imagem_versao = null, imagem_autorizada_em = null
+    where id = auth.uid();
+  insert into public.autorizacoes_imagem (aluno_id, versao, revogada)
+    values (auth.uid(), antiga, true);
+end;
+$$;
+
+revoke execute on function public.revogar_imagem() from public, anon;
+grant execute on function public.revogar_imagem() to authenticated;
+
+-- Cada envio aceito vira uma linha aqui. Apagar o vídeo NÃO apaga o envio:
+-- é isto que impede o aluno de burlar o limite semanal apagando e enviando.
+-- Sem acesso do app; só a Edge Function (service_role) usa.
+create table public.envios_aluno (
+  id uuid primary key default gen_random_uuid(),
+  aluno_id uuid not null references public.perfis (id) on delete cascade,
+  criado_em timestamptz not null default now()
+);
+create index envios_aluno_aluno_criado_idx on public.envios_aluno (aluno_id, criado_em desc);
+alter table public.envios_aluno enable row level security;
+revoke all on table public.envios_aluno from anon, authenticated;
+grant all on table public.envios_aluno to service_role;
+-- Sem política: o app não lê nem escreve (o service_role ignora o RLS).
+
+-- Quantos envios o aluno fez na semana corrente (segunda 00:00 em
 -- America/Sao_Paulo até o domingo seguinte). Só a Edge Function usa.
 create function public.videos_aluno_na_semana(aluno uuid)
 returns int
@@ -110,11 +159,36 @@ as $$
     select date_trunc('week', now() at time zone 'America/Sao_Paulo') as inicio
   )
   select count(*)::int
-  from public.videos_aluno v, semana s
-  where v.aluno_id = aluno
-    and v.criado_em >= s.inicio at time zone 'America/Sao_Paulo'
-    and v.criado_em < (s.inicio + interval '7 days') at time zone 'America/Sao_Paulo';
+  from public.envios_aluno e, semana s
+  where e.aluno_id = aluno
+    and e.criado_em >= s.inicio at time zone 'America/Sao_Paulo'
+    and e.criado_em < (s.inicio + interval '7 days') at time zone 'America/Sao_Paulo';
 $$;
 
 revoke execute on function public.videos_aluno_na_semana(uuid) from public, anon, authenticated;
 grant execute on function public.videos_aluno_na_semana(uuid) to service_role;
+
+-- Confere o limite e registra o envio de forma atômica (trava por aluno, para
+-- dois envios simultâneos não passarem de 6). Devolve quantos ainda restam;
+-- no 7º da semana levanta 'limite_semanal'. Só a Edge Function chama.
+create function public.registrar_envio_aluno(aluno uuid)
+returns int
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  usados int;
+begin
+  perform pg_advisory_xact_lock(hashtext(aluno::text));
+  usados := public.videos_aluno_na_semana(aluno);
+  if usados >= 6 then
+    raise exception 'limite_semanal';
+  end if;
+  insert into public.envios_aluno (aluno_id) values (aluno);
+  return 6 - usados - 1;
+end;
+$$;
+
+revoke execute on function public.registrar_envio_aluno(uuid) from public, anon, authenticated;
+grant execute on function public.registrar_envio_aluno(uuid) to service_role;

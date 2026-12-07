@@ -34,6 +34,8 @@ do $$ begin
     'videos_aluno deveria ter RLS ligado';
   assert (select relrowsecurity from pg_class where oid = 'public.autorizacoes_imagem'::regclass),
     'autorizacoes_imagem deveria ter RLS ligado';
+  assert (select relrowsecurity from pg_class where oid = 'public.envios_aluno'::regclass),
+    'envios_aluno deveria ter RLS ligado';
 end $$;
 
 -- 2. Aluno vê só os próprios.
@@ -144,7 +146,7 @@ end $$;
 
 -- 9. Autorização de imagem: só aluno ativo, só a versão atual, só no próprio perfil.
 do $$ begin
-  assert public.versao_imagem_atual() = '2026-12-07', 'versão da imagem deveria ser 2026-12-07';
+  assert public.versao_imagem_atual() = '2026-12-08', 'versão da imagem deveria ser 2026-12-08';
 end $$;
 set role authenticated;
 set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000002f1"}';
@@ -158,7 +160,7 @@ do $$ begin
   end;
   assert (select imagem_versao is null from public.perfis where id = auth.uid()), 'versão errada não grava';
   begin
-    update public.perfis set imagem_versao = '2026-12-07' where id = auth.uid();
+    update public.perfis set imagem_versao = '2026-12-08' where id = auth.uid();
     raise exception 'aluno não deveria mudar imagem_versao direto';
   exception when insufficient_privilege then null;
   end;
@@ -169,14 +171,14 @@ do $$ begin
   end;
   begin
     insert into public.autorizacoes_imagem (aluno_id, versao)
-      values (auth.uid(), '2026-12-07');
+      values (auth.uid(), '2026-12-08');
     raise exception 'app não deveria gravar o histórico';
   exception when insufficient_privilege then null;
   end;
 end $$;
 select public.autorizar_imagem(public.versao_imagem_atual());
 do $$ begin
-  assert (select imagem_versao from public.perfis where id = auth.uid()) = '2026-12-07', 'deveria gravar a versão';
+  assert (select imagem_versao from public.perfis where id = auth.uid()) = '2026-12-08', 'deveria gravar a versão';
   assert (select imagem_autorizada_em is not null from public.perfis where id = auth.uid()), 'deveria gravar a data';
   assert (select count(*) from public.autorizacoes_imagem) = 1, 'aluno vê o próprio histórico';
 end $$;
@@ -229,34 +231,137 @@ do $$ begin
     'só f1 deveria ter autorização';
 end $$;
 
--- 10. Contagem semanal (segunda 00:00 a domingo 23:59:59, America/Sao_Paulo).
--- Limpa os vídeos acima e semeia nas bordas da semana corrente de f1.
+-- 9b. Retirar a autorização: limpa o perfil e grava a revogação no histórico.
+set role authenticated;
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000002f2"}';
+-- Sem autorização prévia, retirar é inofensivo.
+select public.revogar_imagem();
+reset role;
+do $$ begin
+  assert (select count(*) from public.autorizacoes_imagem where aluno_id = '00000000-0000-0000-0000-0000000002f2') = 0,
+    'revogar sem autorização não grava histórico';
+end $$;
+set role authenticated;
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000002f1"}';
+select public.revogar_imagem();
+do $$ begin
+  assert (select imagem_versao is null and imagem_autorizada_em is null from public.perfis where id = auth.uid()),
+    'revogar deveria limpar o perfil';
+  assert (select count(*) from public.autorizacoes_imagem where revogada) = 1, 'revogação no histórico';
+  assert (select count(*) from public.autorizacoes_imagem where not revogada) = 2, 'autorizações continuam no histórico';
+end $$;
+-- Professor, desativado e visitante não revogam.
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000002f0"}';
+do $$ begin
+  begin
+    perform public.revogar_imagem();
+    raise exception 'professor não deveria revogar';
+  exception when others then assert sqlerrm like '%aluno%', 'erro deveria falar de aluno: ' || sqlerrm;
+  end;
+end $$;
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000002f3"}';
+do $$ begin
+  begin
+    perform public.revogar_imagem();
+    raise exception 'desativado não deveria revogar';
+  exception when others then assert sqlerrm like '%aluno%', 'erro deveria falar de aluno: ' || sqlerrm;
+  end;
+end $$;
+reset role;
+set role anon;
+do $$ begin
+  begin
+    perform public.revogar_imagem();
+    raise exception 'anon não deveria revogar';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+reset role;
+
+-- 10. Contagem semanal: conta ENVIOS (envios_aluno), não os vídeos que existem.
+-- Semeia nas bordas da semana corrente (segunda 00:00 a domingo 23:59:59, São Paulo).
 delete from public.videos_aluno;
 do $$
 declare
   inicio timestamptz := date_trunc('week', now() at time zone 'America/Sao_Paulo') at time zone 'America/Sao_Paulo';
   f1 uuid := '00000000-0000-0000-0000-0000000002f1';
 begin
-  assert public.videos_aluno_na_semana(f1) = 0, 'sem vídeos, contagem 0';
-  insert into public.videos_aluno (aluno_id, bunny_video_id, criado_em) values
-    (f1, gen_random_uuid(), inicio - interval '1 second'),                 -- domingo da semana anterior: fora
-    (f1, gen_random_uuid(), inicio),                                       -- segunda 00:00: dentro
-    (f1, gen_random_uuid(), inicio + interval '7 days' - interval '1 second'), -- domingo 23:59:59: dentro
-    (f1, gen_random_uuid(), inicio + interval '7 days'),                   -- segunda seguinte: fora
-    ('00000000-0000-0000-0000-0000000002f2', gen_random_uuid(), inicio);   -- de outro aluno: fora
-  assert public.videos_aluno_na_semana(f1) = 2, 'deveria contar só as 2 da semana, contou ' || public.videos_aluno_na_semana(f1);
+  assert public.videos_aluno_na_semana(f1) = 0, 'sem envios, contagem 0';
+  insert into public.envios_aluno (aluno_id, criado_em) values
+    (f1, inicio - interval '1 second'),                      -- domingo da semana anterior: fora
+    (f1, inicio),                                            -- segunda 00:00: dentro
+    (f1, inicio + interval '7 days' - interval '1 second'), -- domingo 23:59:59: dentro
+    (f1, inicio + interval '7 days'),                        -- segunda seguinte: fora
+    ('00000000-0000-0000-0000-0000000002f2', inicio);        -- de outro aluno: fora
+  assert public.videos_aluno_na_semana(f1) = 2, 'deveria contar só os 2 da semana, contou ' || public.videos_aluno_na_semana(f1);
   assert public.videos_aluno_na_semana('00000000-0000-0000-0000-0000000002f2') = 1, 'f2 tem 1';
 end $$;
 
--- 11. Só a Edge Function (service_role) chama a contagem.
-set role service_role;
+-- 10b. Apagar o vídeo não devolve a vaga (o envio continua contando).
+insert into public.videos_aluno (id, aluno_id, bunny_video_id)
+  values ('00000000-0000-0000-0000-0000000002a3', '00000000-0000-0000-0000-0000000002f1', gen_random_uuid());
+delete from public.videos_aluno where id = '00000000-0000-0000-0000-0000000002a3';
 do $$ begin
-  assert public.videos_aluno_na_semana('00000000-0000-0000-0000-0000000002f1') = 2, 'service_role deveria contar';
+  assert public.videos_aluno_na_semana('00000000-0000-0000-0000-0000000002f1') = 2, 'apagar não devolve a vaga';
+end $$;
+
+-- 11. envios_aluno e as funções de contagem são só do servidor (service_role).
+set role authenticated;
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000002f1"}';
+do $$ begin
+  begin
+    perform count(*) from public.envios_aluno;
+    raise exception 'app não deveria ler envios_aluno';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.envios_aluno (aluno_id) values (auth.uid());
+    raise exception 'app não deveria inserir em envios_aluno';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.registrar_envio_aluno(auth.uid());
+    raise exception 'app não deveria registrar envio';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+reset role;
+set role anon;
+do $$ begin
+  begin
+    perform public.registrar_envio_aluno('00000000-0000-0000-0000-0000000002f1');
+    raise exception 'anon não deveria registrar envio';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+reset role;
+
+-- 12. registrar_envio_aluno: confere e registra; no 7º da semana levanta limite_semanal.
+delete from public.envios_aluno;
+set role service_role;
+do $$
+declare restantes int;
+begin
+  for i in 1..6 loop
+    restantes := public.registrar_envio_aluno('00000000-0000-0000-0000-0000000002f2');
+    assert restantes = 6 - i, 'restantes deveria ser ' || (6 - i) || ', veio ' || restantes;
+  end loop;
+  begin
+    perform public.registrar_envio_aluno('00000000-0000-0000-0000-0000000002f2');
+    raise exception 'o 7º envio deveria ser recusado';
+  exception when others then
+    assert sqlerrm = 'limite_semanal', 'erro deveria ser limite_semanal: ' || sqlerrm;
+  end;
+  assert public.videos_aluno_na_semana('00000000-0000-0000-0000-0000000002f2') = 6, 'recusa não registra';
+  -- Outro aluno não é afetado.
+  assert public.registrar_envio_aluno('00000000-0000-0000-0000-0000000002f1') = 5, 'f1 tem a própria conta';
+  assert public.videos_aluno_na_semana('00000000-0000-0000-0000-0000000002f1') = 1, 'f1 tem 1';
 end $$;
 reset role;
 
 -- Limpeza do que este teste semeou.
 delete from public.videos_aluno;
+delete from public.envios_aluno;
 delete from public.autorizacoes_imagem;
 delete from auth.users where id::text like '00000000-0000-0000-0000-0000000002f%';
 
