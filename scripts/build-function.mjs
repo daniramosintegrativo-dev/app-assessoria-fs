@@ -16,7 +16,7 @@ const semExport = (texto) => texto.replace(/^export /gm, '')
 
 for (const { nome, compartilhados } of funcoes) {
   const principal = readFileSync(`${pasta}/${nome}/index.ts`, 'utf8')
-  const importSupabase = principal.match(/^import \{ createClient \}.*$/m)?.[0]
+  const importSupabase = principal.match(/^import \{ createClient[^}]*\}.*$/m)?.[0]
   if (!importSupabase) throw new Error(`import do supabase-js não encontrado em ${nome}`)
 
   const saida = [

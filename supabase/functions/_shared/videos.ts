@@ -2,10 +2,11 @@
 // também é testada com vitest.
 
 // IDs de biblioteca não são segredo. As chaves ficam nos secrets do Supabase
-// (só o NOME do secret aparece aqui). A biblioteca de feedback (821403,
-// issues 12/13) entra aqui quando for implementada.
+// (só o NOME do secret aparece aqui). A biblioteca de feedback (821403) guarda
+// os vídeos do aluno (issue 12) e, depois, as respostas do professor (issue 13).
 export const BIBLIOTECAS = {
   aulas: { id: '821401', segredoChave: 'BUNNY_AULAS_API_KEY', segredoToken: 'BUNNY_AULAS_TOKEN_KEY' },
+  feedback: { id: '821403', segredoChave: 'BUNNY_FEEDBACK_API_KEY', segredoToken: 'BUNNY_FEEDBACK_TOKEN_KEY' },
 } as const
 
 export type Biblioteca = keyof typeof BIBLIOTECAS
@@ -21,17 +22,33 @@ export const PRAZO_LINK = 2 * 60 * 60
 // Maior arquivo aceito (o mesmo limite vale na tela do professor).
 export const LIMITE_BYTES = 4 * 1024 ** 3
 
+// Vídeo do aluno (issue 12, D19): até 6 por semana, 200 MB e 1 minuto
+// (65 s no servidor: folga para a duração que o Bunny mede).
+export const LIMITE_SEMANAL = 6
+export const LIMITE_ALUNO = { maxBytes: 200 * 1024 ** 2, maxSegundos: 65 }
+
 export type Avaliacao =
   | { apagar: false; pronto: boolean; duracao: number | null }
-  | { apagar: true; motivo: 'grande_demais' | 'falha' }
+  | { apagar: true; motivo: 'grande_demais' | 'longo_demais' | 'falha' }
 
 // Decide o que fazer com o vídeo a partir do que o Bunny informa.
 // Status do Bunny: 5 = erro de processamento, 6 = falha no envio.
-export function avaliarStatus(info: { status: unknown; length: unknown; storageSize: unknown }): Avaliacao {
-  if (typeof info.storageSize === 'number' && info.storageSize > LIMITE_BYTES) {
+// Sem limites informados vale o do professor (4 GB, qualquer duração).
+export function avaliarStatus(
+  info: { status: unknown; length: unknown; storageSize: unknown },
+  limites: { maxBytes: number; maxSegundos?: number } = { maxBytes: LIMITE_BYTES },
+): Avaliacao {
+  if (typeof info.storageSize === 'number' && info.storageSize > limites.maxBytes) {
     return { apagar: true, motivo: 'grande_demais' }
   }
   if (info.status === 5 || info.status === 6) return { apagar: true, motivo: 'falha' }
+  if (
+    limites.maxSegundos !== undefined &&
+    typeof info.length === 'number' &&
+    info.length > limites.maxSegundos + 0.5 // arredonda como a duração gravada
+  ) {
+    return { apagar: true, motivo: 'longo_demais' }
+  }
   const duracao = typeof info.length === 'number' && info.length >= 0 ? Math.round(info.length) : null
   return { apagar: false, pronto: statusPronto(info.status), duracao }
 }
@@ -60,6 +77,13 @@ export async function urlAssistir(
   return `https://iframe.mediadelivery.net/embed/${biblioteca}/${videoId}?token=${token}&expires=${expira}`
 }
 
+// Título do vídeo do aluno no Bunny: só o começo do id e a data (de São Paulo),
+// sem nome nem e-mail (o Bunny não precisa de dados pessoais).
+export function tituloAluno(alunoId: string, agora: Date): string {
+  const data = agora.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
+  return `aluno-${alunoId.slice(0, 8)}-${data}`
+}
+
 // Status do Bunny: 4 = finalizado (pronto para assistir).
 export const statusPronto = (status: unknown): boolean => status === 4
 
@@ -67,7 +91,11 @@ const FORMATO_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 export type Pedido =
   | { acao: 'criar_upload'; titulo: string; descricao: string; prateleira: Prateleira }
-  | { acao: 'atualizar_status' | 'apagar' | 'assistir'; id: string }
+  | { acao: 'aluno_criar_upload'; observacao: string }
+  | {
+      acao: 'atualizar_status' | 'apagar' | 'assistir' | 'aluno_atualizar_status' | 'aluno_apagar' | 'assistir_aluno'
+      id: string
+    }
 
 export type ResultadoPedido = { ok: true; pedido: Pedido } | { ok: false; erro: string }
 
@@ -91,9 +119,19 @@ export function lerPedido(corpo: unknown): ResultadoPedido {
       }
       return { ok: true, pedido: { acao: 'criar_upload', titulo, descricao, prateleira: c.prateleira as Prateleira } }
     }
+    case 'aluno_criar_upload': {
+      const observacao = c.observacao === undefined ? '' : c.observacao
+      if (typeof observacao !== 'string' || observacao.trim().length > 500) {
+        return { ok: false, erro: 'A observação pode ter até 500 caracteres.' }
+      }
+      return { ok: true, pedido: { acao: 'aluno_criar_upload', observacao: observacao.trim() } }
+    }
     case 'atualizar_status':
     case 'apagar':
     case 'assistir':
+    case 'aluno_atualizar_status':
+    case 'aluno_apagar':
+    case 'assistir_aluno':
       if (typeof c.id !== 'string' || !FORMATO_UUID.test(c.id)) {
         return { ok: false, erro: 'Vídeo inválido.' }
       }
