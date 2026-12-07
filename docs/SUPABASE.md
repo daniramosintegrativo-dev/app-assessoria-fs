@@ -67,7 +67,8 @@ testes de `supabase/tests/`. Não toca no Supabase de verdade.
 | `20261027000000_privacidade.sql` | Aceite de privacidade do aluno: colunas no perfil, histórico `aceites_privacidade`, `versao_privacidade_atual()`, `aceitar_privacidade()` e `e_aluno_ativo()` passa a exigir o aceite (issue 17, D16) | não (a automação aplica ao juntar o PR) |
 | `20261130000000_videos.sql` | Tabela `videos` (cadastro dos vídeos do professor no Bunny, prateleiras treino/consciência, D18) com RLS: professor vê e edita, aluno ativo vê só os publicados, só a função `videos` cria e apaga (issues 09 a 11) | não (a automação aplica ao juntar o PR) |
 | `20261130000100_privacidade_bunny.sql` | Versão do aviso de privacidade 2026-11-30 (cita o Bunny): todo aluno aceita de novo (D16) | não (a automação aplica ao juntar o PR) |
-| `20261207000000_videos_aluno.sql` | Tabela `videos_aluno` (vídeos que o aluno envia, RLS: dono e professor leem, só a função `videos` escreve), autorização de imagem (`perfis.imagem_versao`/`imagem_autorizada_em`, histórico `autorizacoes_imagem`, `versao_imagem_atual()`, `autorizar_imagem()`) e `videos_aluno_na_semana()` (D19, issue 12) | não (a automação aplica ao juntar o PR) |
+| `20261207000000_videos_aluno.sql` | Tabela `videos_aluno` (vídeos que o aluno envia, RLS: dono e professor leem, só a função `videos` escreve), autorização de imagem (`perfis.imagem_versao`/`imagem_autorizada_em`, histórico `autorizacoes_imagem` com marca de revogação, `versao_imagem_atual()` = 2026-12-08, `autorizar_imagem()`, `revogar_imagem()`), tabela `envios_aluno` (cada envio conta no limite semanal e não some ao apagar o vídeo), `registrar_envio_aluno()` e `videos_aluno_na_semana()` (D19, issue 12) | não (a automação aplica ao juntar o PR) |
+| `20261207000100_privacidade_videos_aluno.sql` | Versão do aviso de privacidade 2026-12-08 (vídeos que o aluno envia): todo aluno aceita de novo (D16) | não (a automação aplica ao juntar o PR) |
 
 Depois de aplicar a migração, publique de novo a função `gerenciar-aluno`
 (ela passou a chamar `encerrar_sessoes`).
@@ -161,18 +162,45 @@ Para as issues de vídeo (resolvido na função `videos`, issues 09 a 11):
   `videos`, ou o contrário), por exemplo quando o envio é abandonado.
 Para a issue 12 (vídeos do aluno), resolvido:
 - O consentimento de uso de imagem existe: tela "Autorização de imagem" no
-  primeiro envio, gravada por `autorizar_imagem()` (versão 2026-12-07, data e
+  primeiro envio, gravada por `autorizar_imagem()` (versão 2026-12-08, data e
   histórico em `autorizacoes_imagem`); sem ela a função `videos` recusa o envio.
   É o "aviso próprio" de vídeos: a versão do aviso geral NÃO mudou.
-- Pendente (aviso de privacidade): a seção "Quais dados" ainda diz "No futuro,
-  vídeos e conversas". Precisa citar os vídeos que o aluno envia (texto e
-  nova versão = todo aluno aceita de novo). Decidir com o professor/jurídico.
-- Pendente (issue 18): a limpeza automática de 6 meses ainda não apaga os
-  vídeos do aluno no Bunny (a linha cai junto com o perfil, o arquivo não).
-  Excluir a conta também precisa apagar os arquivos no Bunny.
+- O aviso geral de privacidade passou à versão 2026-12-08 e já cita os vídeos
+  que o aluno envia (todo aluno aceita de novo). Revisão jurídica continua pendente.
+- PENDÊNCIA (issue 18 e QUALQUER exclusão de perfil): apagar os arquivos do
+  Bunny ANTES de apagar o perfil. A linha de `videos_aluno` cai em cascata com o
+  perfil, mas o arquivo no Bunny não: sem este passo ficam vídeos órfãos com
+  imagem de ex-aluno. A ação `aluno_revogar_imagem` já faz isso para um aluno
+  (apaga tudo no Bunny e no banco); a exclusão/limpeza deve reaproveitá-la.
 - Pendente (issue 13): resposta em vídeo do professor ao aluno.
-- A contagem de 6 por semana é conferida antes de criar o vídeo; dois envios
-  simultâneos do mesmo aluno podem passar de 6 por 1 ou 2 (risco baixo, aceito).
+- Limite semanal: cada envio é registrado em `envios_aluno` por
+  `registrar_envio_aluno()` (com trava por aluno), ANTES de criar o vídeo no
+  Bunny. Apagar o vídeo não devolve a vaga. Se o Bunny falhar depois do
+  registro, o aluno perde uma vaga da semana (aceito; evita burla).
+- Limites que não dependem do aluno: o webhook do Bunny (`bunny-webhook`) e a
+  varredura em toda chamada de `videos` apagam vídeo de aluno acima de 65 s ou
+  200 MB, com falha, ou que não ficou pronto em 2 h (até 5 por chamada). A
+  assinatura de upload do aluno vale 1 h (a do professor, 3 h). A tela também
+  consulta o status a cada 15 s por até 10 min depois do envio.
+
+## Webhook do Bunny (professor configura, 1 vez, nas DUAS bibliotecas)
+O Bunny avisa o app quando um vídeo muda de estado; assim o vídeo que passou do
+limite é apagado mesmo que o aluno feche o app. Passo a passo:
+1. Entre em bunny.net com a conta da assessoria, menu Stream.
+2. Abra a biblioteca `fisico-sagrado-aulas` (ID 821401).
+3. Procure a aba/seção de Webhooks (pode aparecer em "API" ou "Webhooks" na
+   biblioteca; o nome pode variar) e preencha o campo "Webhook URL" com:
+   `https://mayocglxeoyxrmetmdbl.supabase.co/functions/v1/bunny-webhook`
+4. Salve.
+5. Repita os passos 2 a 4 na biblioteca `fisico-sagrado-feedback` (ID 821403),
+   com o MESMO endereço.
+Não precisa de senha nem chave: a função não confia no que o Bunny envia, só
+usa o aviso para saber qual vídeo olhar e pergunta o estado real à API do
+Bunny. Para testar: envie um vídeo de teste e confira se ele aparece como
+"Pronto" sem apertar "Atualizar status". (Não deu para conferir o formato exato
+do aviso do Bunny daqui, sem rede: `VideoLibraryId`, `VideoGuid` e `Status`.)
+A função é publicada pelo workflow com `--no-verify-jwt` e `supabase/config.toml`
+(`verify_jwt = false`), pois o Bunny não tem login do Supabase.
 Para as issues 17/18 (LGPD):
 - Falta o caminho de exclusão definitiva do aluno (apagar conta e dados a pedido).
 Para depois:
@@ -203,14 +231,16 @@ apaga (no Bunny e no banco) e gera o link do player com prazo. Ações:
 (professor ou aluno ativo; o RLS decide o que cada um vê).
 Ações do aluno (issue 12, biblioteca `feedback`, tabela `videos_aluno`):
 - `aluno_criar_upload {observacao}`: só aluno ativo (`e_aluno_ativo()`) com
-  imagem autorizada na versão atual; recusa com 429 acima de 6 vídeos na semana
-  (segunda a domingo, São Paulo); cria o vídeo no Bunny com título
+  imagem autorizada na versão atual; recusa com 429 acima de 6 envios na semana
+  (segunda a domingo, São Paulo; `registrar_envio_aluno()`); cria o vídeo no Bunny com título
   `aluno-<8 primeiros do id>-<data>` (sem nome nem e-mail) e devolve a
-  assinatura TUS de 3 h. Se gravar a linha falhar, apaga no Bunny.
+  assinatura TUS de 1 h. Se gravar a linha falhar, apaga no Bunny.
 - `aluno_atualizar_status {id}` (dono): como `atualizar_status`, mas apaga
   (Bunny e banco) se passar de 65 s, de 200 MB ou se falhar (status 5/6),
   devolvendo `{apagado: true, motivo: 'longo_demais'|'grande_demais'|'falha'}`.
 - `aluno_apagar {id}` (dono): apaga no Bunny (tolera 404) e a linha.
+- `aluno_revogar_imagem`: apaga TODOS os vídeos do aluno (Bunny e banco) e
+  chama `revogar_imagem()` (limpa o aceite de imagem e grava a revogação).
 - `assistir_aluno {id}` (dono ou professor): lê a linha com o cliente do
   usuário (o RLS decide) e devolve o link do player da biblioteca feedback (2 h).
 - Segredos (Edge Functions → Secrets): `BUNNY_AULAS_API_KEY`,

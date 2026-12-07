@@ -175,12 +175,16 @@ de 6 meses de inatividade (issue 18). Biblioteca Bunny `fisico-sagrado-feedback`
 Detalhes técnicos (issue 12): o servidor confere de novo o que a tela confere,
 com folga: até 65 s (a tela recusa acima de 60 s) e 200 MB. Passou disso, ou
 falhou no Bunny, o vídeo é apagado (Bunny e banco) e o aluno vê o motivo.
-O limite semanal (6) é conferido no servidor por `videos_aluno_na_semana()`
-(segunda 00:00 a domingo, America/Sao_Paulo); a tela só mostra quantos restam.
-A autorização de imagem (versão 2026-12-07) é gravada só por `autorizar_imagem()`
+O limite semanal (6) conta ENVIOS (`envios_aluno`, registrados por
+`registrar_envio_aluno()`): apagar o vídeo não devolve a vaga. Semana de segunda
+00:00 a domingo, America/Sao_Paulo; a tela só mostra quantos restam.
+O webhook do Bunny e uma varredura (vídeo de aluno que não ficou pronto em 2 h)
+fazem valer os limites sem depender do aluno; a assinatura de upload dele vale 1 h.
+A autorização de imagem (versão 2026-12-08; texto em `docs/PRIVACIDADE.md`; o
+aluno pode retirá-la e então todos os vídeos são apagados) é gravada só por `autorizar_imagem()`
 (perfil + histórico `autorizacoes_imagem`) e o servidor recusa o envio sem ela.
 O título do vídeo no Bunny é `aluno-<8 primeiros caracteres do id>-<data>`:
 nenhum nome nem e-mail vai ao Bunny. O professor só assiste (não apaga); a
-resposta em vídeo dele é a issue 13. Pendências: texto do aviso geral de
-privacidade ("No futuro, vídeos...") e apagar arquivos do Bunny na limpeza de
-6 meses/exclusão de conta (issue 18).
+resposta em vídeo dele é a issue 13. O aviso geral de privacidade passou à versão 2026-12-08 (cita os vídeos do
+aluno). Pendência: apagar os arquivos do Bunny antes de apagar qualquer perfil
+(limpeza de 6 meses/exclusão de conta, issue 18).
