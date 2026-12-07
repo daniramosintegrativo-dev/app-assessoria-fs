@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { vi } from 'vitest'
 import type { Anotacao, Perfil, Treino, Video } from '../lib/tipos'
+import type { VideoAluno } from '../lib/videosAluno'
 
 type Opcoes = {
   sessao?: boolean
@@ -23,6 +24,9 @@ type Opcoes = {
   videos?: Video[]
   falhaVideos?: boolean
   semEfeitoVideos?: boolean
+  // Vídeos enviados por alunos (a tela filtra por aluno_id). falhaVideosAluno: ler devolve erro.
+  videosAluno?: VideoAluno[]
+  falhaVideosAluno?: boolean
 }
 
 // Cliente do Supabase de mentira, só com o que o app usa.
@@ -41,6 +45,8 @@ export function criarClienteFalso({
   videos = [],
   falhaVideos = false,
   semEfeitoVideos = false,
+  videosAluno = [],
+  falhaVideosAluno = false,
 }: Opcoes = {}) {
   const sessaoAtual = sessao ? { user: { id: 'u1', email: 'a@x.com' } } : null
   const falso = {
@@ -58,6 +64,8 @@ export function criarClienteFalso({
         ? tabelaAnotacoesFalsa(anotacoes, falhaAnotacoes, semEfeitoAnotacoes, falhaConsultaAnotacoes)
         : tabela === 'videos'
         ? tabelaVideosFalsa(videos, falhaVideos, semEfeitoVideos)
+        : tabela === 'videos_aluno'
+        ? tabelaVideosAlunoFalsa(videosAluno, falhaVideosAluno)
         : {
             select: () => ({
               eq: () => ({
@@ -172,4 +180,21 @@ function tabelaVideosFalsa(guardados: Video[], falha: boolean, semEfeito: boolea
     select: () => consulta('select'),
     update: (dados: Record<string, unknown>) => consulta('update', dados),
   }
+}
+
+// Tabela videos_aluno de mentira: só leitura (como o app), filtrada por aluno_id
+// e ordenada do mais recente para o mais antigo.
+function tabelaVideosAlunoFalsa(guardados: VideoAluno[], falha: boolean) {
+  const filtros: Record<string, unknown> = {}
+  const executar = () => {
+    if (falha) return { data: null, error: { message: 'falhou' } }
+    const lista = guardados.filter((v) => !filtros.aluno_id || v.aluno_id === filtros.aluno_id)
+    return { data: lista.sort((a, b) => b.criado_em.localeCompare(a.criado_em)), error: null }
+  }
+  const api = {
+    eq: (coluna: string, valor: unknown) => ((filtros[coluna] = valor), api),
+    order: () => api,
+    then: (ok: (r: ReturnType<typeof executar>) => unknown) => Promise.resolve(executar()).then(ok),
+  }
+  return { select: () => api }
 }
