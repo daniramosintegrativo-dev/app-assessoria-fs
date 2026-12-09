@@ -417,7 +417,7 @@ describe('podeExecutar (trava de papel de cada ação)', () => {
   it('toda ação listada cai em exatamente um grupo', () => {
     const assistir = ['assistir', 'assistir_aluno', 'assistir_resposta']
     for (const acao of ACOES) {
-      const grupos = [ACOES_PROFESSOR, ACOES_ALUNO, assistir].filter((g) => g.includes(acao))
+      const grupos = ([ACOES_PROFESSOR, ACOES_ALUNO, assistir] as readonly (readonly string[])[]).filter((g) => g.includes(acao))
       expect(grupos, acao).toHaveLength(1)
     }
   })

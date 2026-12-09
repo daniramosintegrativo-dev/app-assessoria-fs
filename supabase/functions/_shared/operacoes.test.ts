@@ -363,7 +363,7 @@ describe('apagarTudoDoAluno (retirar a autorização de imagem)', () => {
     expect(await apagarTudoDoAluno(admin, bunny, 'u1')).toBe(true)
     expect(dados.videos_aluno.map((l) => l.id)).toEqual(['v2'])
     expect(dados.respostas_professor.map((l) => l.id)).toEqual(['r2', 'r3'])
-    expect(bunny.apagarVideo.mock.calls.map((c) => c[0]).sort()).toEqual(['br1', 'bv1'])
+    expect((bunny.apagarVideo.mock.calls as unknown as string[][]).map((c) => c[0]).sort()).toEqual(['br1', 'bv1'])
   })
 
   it('as respostas ligadas saem ANTES dos vídeos (senão o vínculo some e elas virariam avulsas)', async () => {
