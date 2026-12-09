@@ -4,6 +4,7 @@ import './App.css'
 import type { Perfil } from './lib/tipos'
 import { VERSAO_PRIVACIDADE } from './lib/privacidade'
 import { supabase } from './lib/supabase'
+import Abdominais from './telas/Abdominais'
 import AreaProfessor from './telas/AreaProfessor'
 import Login from './telas/Login'
 import MeusVideos from './telas/MeusVideos'
@@ -83,6 +84,7 @@ function Logado({ cliente, sessao }: { cliente: SupabaseClient; sessao: Session 
       <section className="painel">
         <h1>Olá, {perfil.nome}</h1>
         <MinhaFicha cliente={cliente} alunoId={idUsuario} />
+        <Abdominais cliente={cliente} alunoId={idUsuario} />
         <VideosAluno cliente={cliente} />
         <MeusVideos cliente={cliente} alunoId={idUsuario} />
       </section>

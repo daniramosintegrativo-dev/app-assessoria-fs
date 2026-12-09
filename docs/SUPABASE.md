@@ -69,6 +69,7 @@ testes de `supabase/tests/`. Não toca no Supabase de verdade.
 | `20261130000100_privacidade_bunny.sql` | Versão do aviso de privacidade 2026-11-30 (cita o Bunny): todo aluno aceita de novo (D16) | não (a automação aplica ao juntar o PR) |
 | `20261207000000_videos_aluno.sql` | Tabela `videos_aluno` (vídeos que o aluno envia, RLS: dono e professor leem, só a função `videos` escreve), autorização de imagem (`perfis.imagem_versao`/`imagem_autorizada_em`, histórico `autorizacoes_imagem` com marca de revogação, `versao_imagem_atual()` = 2026-12-08, `autorizar_imagem()`, `revogar_imagem()`), tabela `envios_aluno` (cada envio conta no limite semanal e não some ao apagar o vídeo), `registrar_envio_aluno()` e `videos_aluno_na_semana()` (D19, issue 12) | não (a automação aplica ao juntar o PR) |
 | `20261207000100_privacidade_videos_aluno.sql` | Versão do aviso de privacidade 2026-12-08 (vídeos que o aluno envia): todo aluno aceita de novo (D16) | não (a automação aplica ao juntar o PR) |
+| `20261209000000_abdominais.sql` | Tabela `abdominais` (página única, uma linha só com id 1; todos os alunos ativos leem, só o professor edita) e `etapas_abdominais` (etapa atual de cada aluno, até 200 caracteres: o aluno ativo lê a própria, só o professor escreve, e só para perfil de aluno) (issue 08) | não (a automação aplica ao juntar o PR) |
 
 Depois de aplicar a migração, publique de novo a função `gerenciar-aluno`
 (ela passou a chamar `encerrar_sessoes`).

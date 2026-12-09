@@ -33,6 +33,56 @@ describe('FichaAluno: vídeos do aluno', () => {
   })
 })
 
+describe('FichaAluno: etapa nos abdominais', () => {
+  function abrirEtapa(opcoes: Parameters<typeof criarClienteFalso>[0] = {}) {
+    const { cliente, falso } = criarClienteFalso(opcoes)
+    render(<FichaAluno cliente={cliente} aluno={ana} aoVoltar={vi.fn()} />)
+    return falso
+  }
+
+  it('mostra a etapa atual do aluno, com lembrete de saúde', async () => {
+    abrirEtapa({ etapas: { 'id-ana': 'Etapa 2', outro: 'Etapa 9' } })
+    const campo = await screen.findByLabelText('Etapa atual nos abdominais')
+    expect(campo).toHaveValue('Etapa 2')
+    expect(campo).toHaveAttribute('maxlength', '200')
+    expect(screen.getByText(/Não escreva dados de saúde/)).toBeInTheDocument()
+  })
+
+  it('sem etapa definida o campo vem vazio', async () => {
+    abrirEtapa()
+    expect(await screen.findByLabelText('Etapa atual nos abdominais')).toHaveValue('')
+  })
+
+  it('salva a etapa e só mostra "Etapa salva" com o banco confirmando', async () => {
+    abrirEtapa()
+    await userEvent.type(await screen.findByLabelText('Etapa atual nos abdominais'), 'Etapa 3')
+    expect(screen.queryByText('Etapa salva')).not.toBeInTheDocument()
+    expect(haPendencias()).toBe(true)
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar etapa' }))
+    expect(await screen.findByText('Etapa salva')).toBeInTheDocument()
+    expect(haPendencias()).toBe(false)
+  })
+
+  it('mostra erro e não mostra "Etapa salva" quando a gravação falha ou não afeta linha', async () => {
+    for (const opcoes of [{ falhaAbdominais: true }, { semEfeitoAbdominais: true }]) {
+      const { unmount } = render(
+        <FichaAluno cliente={criarClienteFalso(opcoes).cliente} aluno={ana} aoVoltar={vi.fn()} />,
+      )
+      await userEvent.type(await screen.findByLabelText('Etapa atual nos abdominais'), 'x')
+      await userEvent.click(screen.getByRole('button', { name: 'Salvar etapa' }))
+      expect(await screen.findByText('Não foi possível salvar a etapa. Tente de novo.')).toBeInTheDocument()
+      expect(screen.queryByText('Etapa salva')).not.toBeInTheDocument()
+      unmount()
+    }
+  })
+
+  it('erro ao carregar a etapa avisa e não deixa salvar por cima', async () => {
+    abrirEtapa({ falhaConsultaAbdominais: true })
+    expect(await screen.findByText('Não foi possível carregar a etapa.')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Etapa atual nos abdominais')).not.toBeInTheDocument()
+  })
+})
+
 describe('FichaAluno', () => {
   it('mostra o título, os treinos existentes em ordem e o botão Voltar', async () => {
     const { voltar } = abrir([
@@ -40,7 +90,8 @@ describe('FichaAluno', () => {
       { letra: 'A', texto: 'agachamento' },
     ])
     expect(await screen.findByRole('heading', { name: 'Ficha de Ana Souza' })).toBeInTheDocument()
-    const caixas = screen.getAllByRole('textbox')
+    // O campo de etapa (input) não é um treino: só os textareas contam.
+    const caixas = screen.getAllByRole('textbox').filter((c) => c.tagName === 'TEXTAREA')
     expect(caixas.map((c) => (c as HTMLTextAreaElement).value)).toEqual(['agachamento', 'supino'])
     expect(screen.getByLabelText('Treino A')).toHaveValue('agachamento')
     await userEvent.click(screen.getByRole('button', { name: 'Voltar' }))
@@ -166,6 +217,6 @@ describe('FichaAluno', () => {
     expect(await screen.findByText('agachamento 40 kg')).toBeInTheDocument()
     // Só os campos dos treinos são editáveis; as anotações não ganham botões.
     expect(screen.queryByRole('button', { name: /anotação/i })).not.toBeInTheDocument()
-    expect(screen.getAllByRole('textbox')).toHaveLength(1)
+    expect(screen.getAllByRole('textbox').filter((c) => c.tagName === 'TEXTAREA')).toHaveLength(1)
   })
 })
