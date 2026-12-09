@@ -195,6 +195,22 @@ do $$ begin
   end;
 end $$;
 
+-- 8b. Professor não move a etapa de um aluno para outro (nem para aluno sem etapa).
+reset role;
+insert into auth.users (id, email) values ('00000000-0000-0000-0000-0000000003a9', 'abd-a9@teste');
+set role authenticated;
+set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000003a0"}';
+do $$ begin
+  begin
+    update public.etapas_abdominais set aluno_id = '00000000-0000-0000-0000-0000000003a9'
+      where aluno_id = '00000000-0000-0000-0000-0000000003a2';
+    raise exception 'mover etapa para outro aluno deveria ser recusado';
+  exception when insufficient_privilege then null;
+  end;
+  assert (select count(*) from public.etapas_abdominais
+    where aluno_id = '00000000-0000-0000-0000-0000000003a2') = 1, 'etapa continua com o aluno original';
+end $$;
+
 -- 9. Limite de 200 caracteres na etapa.
 update public.etapas_abdominais set etapa = repeat('a', 200)
   where aluno_id = '00000000-0000-0000-0000-0000000003a2';

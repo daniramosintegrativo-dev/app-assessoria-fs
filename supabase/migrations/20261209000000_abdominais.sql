@@ -62,6 +62,27 @@ create trigger ao_editar_etapa_abdominais
   before update on public.etapas_abdominais
   for each row execute function public.abdominais_atualizado_em();
 
+-- A etapa pertence a um aluno para sempre: o grant de update em aluno_id só
+-- existe por causa do upsert (que regrava o mesmo valor); trocar de aluno é recusado.
+create function public.etapa_aluno_imutavel()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if new.aluno_id is distinct from old.aluno_id then
+    raise exception 'aluno_id é imutável' using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+
+revoke execute on function public.etapa_aluno_imutavel() from public, anon, authenticated;
+
+create trigger etapa_sem_troca_de_aluno
+  before update on public.etapas_abdominais
+  for each row execute function public.etapa_aluno_imutavel();
+
 create policy "abdominais: professor e aluno ativo leem"
   on public.abdominais for select
   to authenticated
