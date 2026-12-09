@@ -8,6 +8,7 @@ import Abdominais from './telas/Abdominais'
 import AreaProfessor from './telas/AreaProfessor'
 import Login from './telas/Login'
 import MeusVideos from './telas/MeusVideos'
+import RespostasDoProfessor from './telas/RespostasDoProfessor'
 import MinhaFicha from './telas/MinhaFicha'
 import Privacidade from './telas/Privacidade'
 import TrocaSenha from './telas/TrocaSenha'
@@ -87,6 +88,7 @@ function Logado({ cliente, sessao }: { cliente: SupabaseClient; sessao: Session 
         <Abdominais cliente={cliente} alunoId={idUsuario} />
         <VideosAluno cliente={cliente} />
         <MeusVideos cliente={cliente} alunoId={idUsuario} />
+        <RespostasDoProfessor cliente={cliente} alunoId={idUsuario} />
       </section>
     )
   }
