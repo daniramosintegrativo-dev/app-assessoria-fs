@@ -188,3 +188,16 @@ nenhum nome nem e-mail vai ao Bunny. O professor só assiste (não apaga); a
 resposta em vídeo dele é a issue 13. O aviso geral de privacidade passou à versão 2026-12-08 (cita os vídeos do
 aluno). Pendência: apagar os arquivos do Bunny antes de apagar qualquer perfil
 (limpeza de 6 meses/exclusão de conta, issue 18).
+
+## D20 — Respostas em vídeo do professor ao aluno (issue 13) (2026-12-10)
+O professor pode responder em vídeo, na ficha do aluno: LIGADA a um vídeo que o
+aluno enviou ou AVULSA (vídeo do professor para o aluno, sem vídeo de origem),
+com comentário opcional de até 1000 caracteres (com o aviso de não escrever
+dados de saúde). Os arquivos ficam na biblioteca Bunny `fisico-sagrado-feedback`,
+com título neutro `resposta-<8 do id>-<data>`. Só o aluno destinatário (ativo,
+com aceite) e o professor veem; o aluno só assiste, não apaga. Se o aluno apagar
+o vídeo dele, a resposta continua e passa a aparecer como avulsa. Limites do
+professor (4 GB); a varredura apaga resposta que não ficou pronta em 6 h, sempre
+consultando o Bunny antes. Pendências em `docs/SUPABASE.md`: apagar também as
+respostas no Bunny ao excluir perfil (issue 18) e decidir se o aviso geral de
+privacidade passa a mencionar as respostas.

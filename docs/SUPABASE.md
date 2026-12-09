@@ -70,6 +70,7 @@ testes de `supabase/tests/`. Não toca no Supabase de verdade.
 | `20261207000000_videos_aluno.sql` | Tabela `videos_aluno` (vídeos que o aluno envia, RLS: dono e professor leem, só a função `videos` escreve), autorização de imagem (`perfis.imagem_versao`/`imagem_autorizada_em`, histórico `autorizacoes_imagem` com marca de revogação, `versao_imagem_atual()` = 2026-12-08, `autorizar_imagem()`, `revogar_imagem()`), tabela `envios_aluno` (cada envio conta no limite semanal e não some ao apagar o vídeo), `registrar_envio_aluno()` e `videos_aluno_na_semana()` (D19, issue 12) | não (a automação aplica ao juntar o PR) |
 | `20261207000100_privacidade_videos_aluno.sql` | Versão do aviso de privacidade 2026-12-08 (vídeos que o aluno envia): todo aluno aceita de novo (D16) | não (a automação aplica ao juntar o PR) |
 | `20261209000000_abdominais.sql` | Tabela `abdominais` (página única, uma linha só com id 1; todos os alunos ativos leem, só o professor edita) e `etapas_abdominais` (etapa atual de cada aluno, até 200 caracteres: o aluno ativo lê a própria, só o professor escreve, e só para perfil de aluno) (issue 08) | não (a automação aplica ao juntar o PR) |
+| `20261210000000_respostas_professor.sql` | Tabela `respostas_professor` (vídeo do professor ao aluno, ligado a um vídeo do aluno ou avulso, comentário até 1000 caracteres; RLS: o professor e o aluno destinatário ativo leem, só a função `videos` escreve; gatilho recusa ligar a vídeo de outro aluno; se o aluno apagar o vídeo dele a resposta fica com `video_aluno_id` nulo, ou seja, avulsa) (D20, issue 13) | não (a automação aplica ao juntar o PR) |
 
 Depois de aplicar a migração, publique de novo a função `gerenciar-aluno`
 (ela passou a chamar `encerrar_sessoes`).
@@ -173,7 +174,7 @@ Para a issue 12 (vídeos do aluno), resolvido:
   perfil, mas o arquivo no Bunny não: sem este passo ficam vídeos órfãos com
   imagem de ex-aluno. A ação `aluno_revogar_imagem` já faz isso para um aluno
   (apaga tudo no Bunny e no banco); a exclusão/limpeza deve reaproveitá-la.
-- Pendente (issue 13): resposta em vídeo do professor ao aluno.
+- Resposta em vídeo do professor ao aluno: feita na issue 13 (veja abaixo).
 - Limite semanal: cada envio é registrado em `envios_aluno` por
   `registrar_envio_aluno()` (com trava por aluno), ANTES de criar o vídeo no
   Bunny. Apagar o vídeo não devolve a vaga. Se o Bunny ou o insert
@@ -250,6 +251,41 @@ Ações do aluno (issue 12, biblioteca `feedback`, tabela `videos_aluno`):
   chama `revogar_imagem()` (limpa o aceite de imagem e grava a revogação).
 - `assistir_aluno {id}` (dono ou professor): lê a linha com o cliente do
   usuário (o RLS decide) e devolve o link do player da biblioteca feedback (2 h).
+Ações do professor para responder em vídeo (issue 13, D20; biblioteca `feedback`,
+tabela `respostas_professor`):
+- `professor_responder_upload {aluno_id, video_aluno_id?, comentario}`: só
+  professor ativo. Confere que `aluno_id` é perfil de aluno e, se houver
+  `video_aluno_id`, que o vídeo é desse aluno (o banco também recusa por
+  gatilho); cria no Bunny com título `resposta-<8 primeiros do id>-<data>` (sem
+  dados pessoais), grava a linha e devolve a assinatura TUS de 3 h. Se gravar a
+  linha falhar, apaga no Bunny. Sem `video_aluno_id` a resposta é avulsa.
+- `professor_resposta_status {id}`: como `atualizar_status`, com os limites do
+  professor (4 GB, qualquer duração).
+- `professor_apagar_resposta {id}`: apaga no Bunny (tolera 404) e a linha.
+- `assistir_resposta {id}` (professor ou aluno destinatário): lê a linha com o
+  cliente do usuário (o RLS decide), exige pronto e devolve o link do player da
+  biblioteca feedback (2 h).
+- O aluno não apaga resposta. Se ele apagar o vídeo dele, a resposta continua
+  (`video_aluno_id` vira nulo e ela passa a aparecer como avulsa).
+- Webhook (`bunny-webhook`): na biblioteca feedback procura o vídeo em
+  `videos_aluno` (limites do aluno) e, se não achar, em `respostas_professor`
+  (limites do professor). A varredura de cada chamada autenticada também apaga
+  resposta do professor que não ficou pronta em 6 h, sempre perguntando ao Bunny
+  antes (pronto vira pronto; só o que segue em processamento é apagado). O limite
+  de 5 por chamada vale para vídeos de aluno e respostas somados.
+- PENDÊNCIA (issue 18 e QUALQUER exclusão de perfil): apagar no Bunny também as
+  respostas do professor (`respostas_professor`) ANTES de apagar o perfil. A linha
+  cai em cascata, mas o arquivo no Bunny não: ficariam vídeos órfãos sobre o
+  treino de ex-aluno. Junto com a limpeza dos vídeos do aluno.
+- PENDÊNCIA (privacidade; decisão do orquestrador): o aviso geral (2026-12-08)
+  não é falso com as respostas (elas ficam no Bunny, que o aviso já cita, e só o
+  aluno e o professor veem), mas não as menciona em "Quais dados". Sugestão de
+  redação, em "Quais dados", depois da frase dos vídeos do aluno: "Os vídeos e
+  comentários que o professor enviar para você." e, em "Onde ficam": "Os vídeos do
+  app, inclusive os que você envia ao professor e os que ele envia para você,
+  ficam no Bunny". Mudar o texto exige nova versão (migração +
+  `src/lib/privacidade.ts` + `docs/PRIVACIDADE.md`) e todo aluno aceita de novo.
+  Nada disto foi alterado na issue 13.
 - Segredos (Edge Functions → Secrets): `BUNNY_AULAS_API_KEY`,
   `BUNNY_AULAS_TOKEN_KEY` e, desde a issue 12, `BUNNY_FEEDBACK_API_KEY` e
   `BUNNY_FEEDBACK_TOKEN_KEY` (conferir se estão salvos antes de publicar).
