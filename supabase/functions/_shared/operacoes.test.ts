@@ -13,7 +13,7 @@ function criarAdminFalso(dados: Record<string, Linha[]>, falhaApagar = false) {
     let operacao: 'select' | 'update' | 'delete' = 'select'
     let mudanca: Linha = {}
     const rodar = () => {
-      const alvo = dados[tabela].filter((l) => filtros.every((f) => f(l)))
+      const alvo = (dados[tabela] ??= []).filter((l) => filtros.every((f) => f(l)))
       if (operacao === 'delete') {
         if (falhaApagar) return { data: null, error: { message: 'x' } }
         for (const l of alvo) dados[tabela].splice(dados[tabela].indexOf(l), 1)
@@ -156,6 +156,50 @@ describe('varrerPendentes (vídeo de aluno que nunca ficou pronto)', () => {
   })
 })
 
+describe('varrerPendentes: respostas do professor (6 h, limites do professor)', () => {
+  const agora = new Date('2026-12-10T12:00:00Z')
+  const processando = { status: 3, length: 0, storageSize: 1 }
+  const resposta = (id: string, extra: Linha = {}) => ({
+    id, bunny_video_id: `${ID.slice(0, -1)}${id.slice(-1)}`, pronto: false, criado_em: '2026-12-10T05:00:00.000Z', ...extra,
+  })
+
+  it('apaga a que continua em processamento no Bunny depois de 6 h; a de 5 h fica', async () => {
+    const { admin, dados } = criarAdminFalso({
+      videos_aluno: [],
+      respostas_professor: [resposta('r1'), resposta('r2', { criado_em: '2026-12-10T07:30:00.000Z' }), resposta('r3', { pronto: true })],
+    })
+    const bunny = bunnyFalso(processando)
+    expect(await varrerPendentes(admin, bunny, agora)).toBe(1)
+    expect(bunny.obterVideo).toHaveBeenCalledTimes(1)
+    expect(dados.respostas_professor.map((l) => l.id)).toEqual(['r2', 'r3'])
+  })
+
+  it('Bunny diz pronto: marca pronto e NÃO apaga; vídeo longo do professor também fica', async () => {
+    const { admin, dados } = criarAdminFalso({ videos_aluno: [], respostas_professor: [resposta('r1')] })
+    const bunny = bunnyFalso({ status: 4, length: 900, storageSize: 1000 }) // 15 min: passaria do limite do aluno
+    expect(await varrerPendentes(admin, bunny, agora)).toBe(0)
+    expect(bunny.apagarVideo).not.toHaveBeenCalled()
+    expect(dados.respostas_professor[0]).toMatchObject({ pronto: true, duracao_segundos: 900 })
+  })
+
+  it('se a consulta ao Bunny falhar, não apaga', async () => {
+    const { admin, dados } = criarAdminFalso({ videos_aluno: [], respostas_professor: [resposta('r1')] })
+    const bunny = bunnyFalso(processando)
+    bunny.obterVideo.mockRejectedValue(new Error('rede'))
+    expect(await varrerPendentes(admin, bunny, agora)).toBe(0)
+    expect(dados.respostas_professor).toHaveLength(1)
+  })
+
+  it('o limite de 5 por chamada vale para as duas tabelas juntas', async () => {
+    const { admin, dados } = criarAdminFalso({
+      videos_aluno: Array.from({ length: 3 }, (_, i) => ({ id: `a${i}`, bunny_video_id: `x${i}`, pronto: false, criado_em: '2026-12-10T05:00:00.000Z' })),
+      respostas_professor: Array.from({ length: 4 }, (_, i) => resposta(`r${i}`)),
+    })
+    expect(await varrerPendentes(admin, bunnyFalso(processando), agora)).toBe(5)
+    expect(dados.videos_aluno.length + dados.respostas_professor.length).toBe(2)
+  })
+})
+
 describe('processarAviso (webhook do Bunny)', () => {
   const aviso = { VideoLibraryId: 821403, VideoGuid: ID, Status: 4 }
   const abrir = (bunny: ReturnType<typeof bunnyFalso>) => vi.fn(() => bunny)
@@ -185,6 +229,17 @@ describe('processarAviso (webhook do Bunny)', () => {
     })
     await processarAviso({ ...aviso, VideoLibraryId: 821401 }, admin, abrir(bunnyFalso({ status: 4, length: 900, storageSize: 1 })))
     expect(dados.videos[0]).toMatchObject({ pronto: true, duracao_segundos: 900 })
+  })
+
+  it('biblioteca de feedback: se não é vídeo do aluno, procura nas respostas (limites do professor)', async () => {
+    const { admin, dados } = criarAdminFalso({
+      videos_aluno: [],
+      respostas_professor: [{ id: 'r1', bunny_video_id: ID, pronto: false }],
+    })
+    const bunny = bunnyFalso({ status: 4, length: 900, storageSize: 1 }) // 15 min: o aluno não poderia
+    await processarAviso(aviso, admin, abrir(bunny))
+    expect(bunny.obterVideo).toHaveBeenCalledWith(ID)
+    expect(dados.respostas_professor[0]).toMatchObject({ pronto: true, duracao_segundos: 900 })
   })
 
   it('corpo inválido ou vídeo desconhecido: não consulta o Bunny e não varre', async () => {

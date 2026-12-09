@@ -7,12 +7,13 @@ import {
   LIMITE_ALUNO,
   lerAvisoBunny,
   MAX_VARREDURA,
+  PRAZO_VARREDURA_RESPOSTA,
   sha256Hex,
   type Biblioteca,
 } from './videos.ts'
 
 type Bunny = Pick<ReturnType<typeof criarBunny>, 'obterVideo' | 'apagarVideo'>
-type Tabela = 'videos' | 'videos_aluno'
+type Tabela = 'videos' | 'videos_aluno' | 'respostas_professor'
 // O cliente de serviço do Supabase (só o que usamos; o módulo não importa o supabase-js).
 // deno-lint-ignore no-explicit-any
 type ClienteServico = { from: (tabela: string) => any }
@@ -52,27 +53,39 @@ export async function sincronizarStatus(
 }
 
 // Varredura oportunista (só em chamadas autenticadas da função `videos`): vídeo de
-// aluno sem estar pronto há mais de 2 h. NUNCA apaga sem perguntar ao Bunny: se ele
-// diz que está pronto, só marca pronto (ou apaga se passou dos limites); se continua
-// em processamento, é envio abandonado e apaga. Falha na consulta: não apaga.
-// O envio continua contando no limite semanal (envios_aluno). No máximo 5 por vez.
+// aluno sem estar pronto há mais de 2 h, ou resposta do professor há mais de 6 h.
+// NUNCA apaga sem perguntar ao Bunny: se ele diz que está pronto, só marca pronto
+// (ou apaga se passou dos limites: os do aluno para o vídeo do aluno, os do
+// professor para a resposta); se continua em processamento, é envio abandonado
+// e apaga. Falha na consulta: não apaga.
+// O envio do aluno continua contando no limite semanal (envios_aluno).
+// No máximo 5 por vez (somando as duas tabelas).
 export async function varrerPendentes(admin: ClienteServico, bunny: Bunny, agora: Date): Promise<number> {
-  const { data } = await admin
-    .from('videos_aluno')
-    .select('id, bunny_video_id')
-    .eq('pronto', false)
-    .lt('criado_em', corteVarredura(agora))
-    .limit(MAX_VARREDURA)
+  const alvos: { tabela: Tabela; corte: string; limites?: { maxBytes: number; maxSegundos?: number } }[] = [
+    { tabela: 'videos_aluno', corte: corteVarredura(agora), limites: LIMITE_ALUNO },
+    { tabela: 'respostas_professor', corte: corteVarredura(agora, PRAZO_VARREDURA_RESPOSTA) },
+  ]
   let apagados = 0
-  for (const v of (data ?? []) as { id: string; bunny_video_id: string }[]) {
-    try {
-      const r = await sincronizarStatus(admin, bunny, 'videos_aluno', v.id, v.bunny_video_id, LIMITE_ALUNO)
-      if ('apagado' in r) apagados++
-      else if ('pronto' in r && !r.pronto && (await removerVideo(admin, bunny, 'videos_aluno', v.id, v.bunny_video_id))) {
-        apagados++
+  let restante = MAX_VARREDURA
+  for (const { tabela, corte, limites } of alvos) {
+    if (restante <= 0) break
+    const { data } = await admin
+      .from(tabela)
+      .select('id, bunny_video_id')
+      .eq('pronto', false)
+      .lt('criado_em', corte)
+      .limit(restante)
+    for (const v of (data ?? []) as { id: string; bunny_video_id: string }[]) {
+      restante--
+      try {
+        const r = await sincronizarStatus(admin, bunny, tabela, v.id, v.bunny_video_id, limites)
+        if ('apagado' in r) apagados++
+        else if ('pronto' in r && !r.pronto && (await removerVideo(admin, bunny, tabela, v.id, v.bunny_video_id))) {
+          apagados++
+        }
+      } catch {
+        // Bunny fora do ar: não apaga nada; tenta de novo na próxima chamada.
       }
-    } catch {
-      // Bunny fora do ar: não apaga nada; tenta de novo na próxima chamada.
     }
   }
   return apagados
@@ -86,12 +99,20 @@ export async function processarAviso(
   abrir: (biblioteca: Biblioteca) => Bunny | null,
 ): Promise<void> {
   const aviso = lerAvisoBunny(corpo)
-  if (aviso) {
-    const tabela: Tabela = aviso.biblioteca === 'feedback' ? 'videos_aluno' : 'videos'
+  if (!aviso) return
+  const bunny = abrir(aviso.biblioteca)
+  if (!bunny) return
+  // Aulas: tabela videos. Feedback: vídeo do aluno (limites do aluno) ou, se não for,
+  // resposta do professor (limites do professor).
+  const tabelas: { tabela: Tabela; limites?: { maxBytes: number; maxSegundos?: number } }[] =
+    aviso.biblioteca === 'feedback'
+      ? [{ tabela: 'videos_aluno', limites: LIMITE_ALUNO }, { tabela: 'respostas_professor' }]
+      : [{ tabela: 'videos' }]
+  for (const { tabela, limites } of tabelas) {
     const { data: linha } = await admin.from(tabela).select('id').eq('bunny_video_id', aviso.guid).maybeSingle()
-    const bunny = abrir(aviso.biblioteca)
-    if (linha && bunny) {
-      await sincronizarStatus(admin, bunny, tabela, linha.id, aviso.guid, tabela === 'videos_aluno' ? LIMITE_ALUNO : undefined)
+    if (linha) {
+      await sincronizarStatus(admin, bunny, tabela, linha.id, aviso.guid, limites)
+      return
     }
   }
 }

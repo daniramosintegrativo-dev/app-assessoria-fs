@@ -18,6 +18,7 @@ import {
   sha256Hex,
   statusPronto,
   tituloAluno,
+  tituloResposta,
   urlAssistir,
 } from './videos.ts'
 
@@ -143,6 +144,38 @@ describe('lerPedido', () => {
     expect(lerPedido({ acao: 'aluno_revogar_imagem' })).toEqual({ ok: true, pedido: { acao: 'aluno_revogar_imagem' } })
   })
 
+  it('professor_responder_upload: aluno, vídeo opcional e comentário até 1000', () => {
+    const ALUNO = '20000000-0000-4000-8000-000000000002'
+    expect(lerPedido({ acao: 'professor_responder_upload', aluno_id: ALUNO, video_aluno_id: ID, comentario: '  bom! ' })).toEqual({
+      ok: true,
+      pedido: { acao: 'professor_responder_upload', aluno_id: ALUNO, video_aluno_id: ID, comentario: 'bom!' },
+    })
+    // Avulsa: sem vídeo (ausente ou nulo) e sem comentário.
+    for (const extra of [{}, { video_aluno_id: null }]) {
+      expect(lerPedido({ acao: 'professor_responder_upload', aluno_id: ALUNO, ...extra })).toEqual({
+        ok: true,
+        pedido: { acao: 'professor_responder_upload', aluno_id: ALUNO, video_aluno_id: null, comentario: '' },
+      })
+    }
+    expect(lerPedido({ acao: 'professor_responder_upload', aluno_id: ALUNO, comentario: 'x'.repeat(1000) }).ok).toBe(true)
+    for (const ruim of [
+      { aluno_id: 'abc' },
+      {},
+      { aluno_id: ALUNO, video_aluno_id: 'abc' },
+      { aluno_id: ALUNO, comentario: 'x'.repeat(1001) },
+      { aluno_id: ALUNO, comentario: 5 },
+    ]) {
+      expect(lerPedido({ acao: 'professor_responder_upload', ...ruim }).ok).toBe(false)
+    }
+  })
+
+  it('ações de resposta que partem de uma resposta exigem UUID', () => {
+    for (const acao of ['professor_resposta_status', 'professor_apagar_resposta', 'assistir_resposta']) {
+      expect(lerPedido({ acao, id: ID })).toEqual({ ok: true, pedido: { acao, id: ID } })
+      expect(lerPedido({ acao, id: 'abc' }).ok).toBe(false)
+    }
+  })
+
   it('recusa corpo que não é objeto e ação desconhecida', () => {
     for (const corpo of [null, 'x', 3, [], { acao: 'hackear' }, {}]) {
       expect(lerPedido(corpo).ok).toBe(false)
@@ -263,6 +296,17 @@ describe('lerAvisoBunny (o corpo do webhook é só um aviso)', () => {
   })
 })
 
+describe('tituloResposta', () => {
+  it('é resposta-<8 do id>-<data de São Paulo>, sem dados pessoais', () => {
+    expect(tituloResposta('a1b2c3d4-0000-4000-8000-000000000001', new Date('2026-12-10T15:00:00Z'))).toBe(
+      'resposta-a1b2c3d4-2026-12-10',
+    )
+    expect(tituloResposta('a1b2c3d4-0000-4000-8000-000000000001', new Date('2026-12-11T01:00:00Z'))).toBe(
+      'resposta-a1b2c3d4-2026-12-10',
+    )
+  })
+})
+
 describe('corteVarredura', () => {
   it('é 2 h antes de agora, em ISO', () => {
     expect(corteVarredura(new Date('2026-12-08T12:00:00Z'))).toBe('2026-12-08T10:00:00.000Z')
@@ -297,12 +341,18 @@ describe('lerParaAssistir (sempre pelo leitor recebido)', () => {
     expect(consultas).toEqual([['videos_aluno', 'bunny_video_id, pronto', 'id', 'v2']])
   })
 
+  it('assistir_resposta lê respostas_professor e a biblioteca é a de feedback', async () => {
+    const { leitor, consultas } = leitorFalso({ bunny_video_id: ID, pronto: true })
+    expect(await lerParaAssistir(leitor, 'assistir_resposta', 'r1')).toEqual({ bunny_video_id: ID, biblioteca: 'feedback', pronto: true })
+    expect(consultas).toEqual([['respostas_professor', 'bunny_video_id, pronto', 'id', 'r1']])
+  })
+
   it('sem linha (o RLS escondeu) ou biblioteca inválida: null', async () => {
     expect(await lerParaAssistir(leitorFalso(null).leitor, 'assistir', 'v1')).toBeNull()
     expect(await lerParaAssistir(leitorFalso({ bunny_video_id: ID, biblioteca: 'constructor', pronto: true }).leitor, 'assistir', 'v1')).toBeNull()
   })
 
-  it('o handler passa o cliente DO USUÁRIO (nunca o admin) para assistir e assistir_aluno', () => {
+  it('o handler passa o cliente DO USUÁRIO (nunca o admin) para assistir, assistir_aluno e assistir_resposta', () => {
     const fonte = readFileSync('supabase/functions/videos/index.ts', 'utf8')
     expect(fonte).toMatch(/lerParaAssistir\(cliente,/)
     expect(fonte).not.toMatch(/lerParaAssistir\(admin/)
