@@ -10,10 +10,12 @@ function criarAdminFalso(dados: Record<string, Linha[]>, falhaApagar = false) {
   const from = (tabela: string) => {
     const filtros: ((l: Linha) => boolean)[] = []
     let limite = Infinity
+    let ordem: string | null = null
     let operacao: 'select' | 'update' | 'delete' = 'select'
     let mudanca: Linha = {}
     const rodar = () => {
       const alvo = (dados[tabela] ??= []).filter((l) => filtros.every((f) => f(l)))
+      if (ordem) alvo.sort((a, b) => String(a[ordem!]).localeCompare(String(b[ordem!])))
       if (operacao === 'delete') {
         if (falhaApagar) return { data: null, error: { message: 'x' } }
         for (const l of alvo) dados[tabela].splice(dados[tabela].indexOf(l), 1)
@@ -31,6 +33,7 @@ function criarAdminFalso(dados: Record<string, Linha[]>, falhaApagar = false) {
       delete: () => ((operacao = 'delete'), api),
       eq: (c: string, v: unknown) => (filtros.push((l) => l[c] === v), api),
       lt: (c: string, v: string) => (filtros.push((l) => String(l[c]) < v), api),
+      order: (c: string) => ((ordem = c), api),
       limit: (n: number) => ((limite = n), api),
       maybeSingle: async () => ({ data: rodar().data?.[0] ?? null, error: null }),
       then: (ok: (r: ReturnType<typeof rodar>) => unknown) => Promise.resolve(rodar()).then(ok),
@@ -40,10 +43,10 @@ function criarAdminFalso(dados: Record<string, Linha[]>, falhaApagar = false) {
   return { admin: { from } as never, dados, registro }
 }
 
-function bunnyFalso(info: Linha = { status: 4, length: 30, storageSize: 1000 }) {
+function bunnyFalso(info: Linha | null = { status: 4, length: 30, storageSize: 1000 }) {
   return {
     criarVideo: vi.fn(),
-    obterVideo: vi.fn(async () => info as { status: unknown; length: unknown; storageSize: unknown }),
+    obterVideo: vi.fn(async () => info as { status: unknown; length: unknown; storageSize: unknown } | null),
     apagarVideo: vi.fn(async () => {}),
   }
 }
@@ -84,6 +87,23 @@ describe('sincronizarStatus', () => {
     })
     expect(bunny.apagarVideo).toHaveBeenCalled()
     expect(dados.videos_aluno).toEqual([])
+  })
+
+  it('Bunny diz que o vídeo não existe (404): apaga a linha, sem tentar apagar no Bunny', async () => {
+    const { admin, dados } = criarAdminFalso({ videos_aluno: linha() })
+    const bunny = bunnyFalso(null)
+    expect(await sincronizarStatus(admin, bunny, 'videos_aluno', 'v1', ID, LIMITE_ALUNO)).toEqual({
+      apagado: true, motivo: 'falha',
+    })
+    expect(dados.videos_aluno).toEqual([])
+  })
+
+  it('erro do Bunny que não é 404 (rede, 500) não apaga a linha', async () => {
+    const { admin, dados } = criarAdminFalso({ videos_aluno: linha() })
+    const bunny = bunnyFalso()
+    bunny.obterVideo.mockRejectedValue(new Error('bunny'))
+    await expect(sincronizarStatus(admin, bunny, 'videos_aluno', 'v1', ID, LIMITE_ALUNO)).rejects.toThrow()
+    expect(dados.videos_aluno).toHaveLength(1)
   })
 
   it('sem limites (professor) vídeo longo fica', async () => {
@@ -139,6 +159,12 @@ describe('varrerPendentes (vídeo de aluno que nunca ficou pronto)', () => {
     expect(dados.videos_aluno).toHaveLength(1)
   })
 
+  it('vídeo inexistente no Bunny na varredura: a linha é apagada', async () => {
+    const { admin, dados } = criarAdminFalso({ videos_aluno: [velho('v1')] })
+    expect(await varrerPendentes(admin, bunnyFalso(null), agora)).toBe(1)
+    expect(dados.videos_aluno).toEqual([])
+  })
+
   it('limita a 5 por chamada', async () => {
     const { admin, dados } = criarAdminFalso({
       videos_aluno: Array.from({ length: 8 }, (_, i) => velho(`v${i}`)),
@@ -188,6 +214,18 @@ describe('varrerPendentes: respostas do professor (6 h, limites do professor)', 
     bunny.obterVideo.mockRejectedValue(new Error('rede'))
     expect(await varrerPendentes(admin, bunny, agora)).toBe(0)
     expect(dados.respostas_professor).toHaveLength(1)
+  })
+
+  it('mesmo com muitos vídeos de aluno velhos, reserva vaga para a resposta; vai dos mais antigos', async () => {
+    const aluno = (i: number) => ({ id: `a${i}`, bunny_video_id: `x${i}`, pronto: false, criado_em: `2026-12-09T0${i}:00:00.000Z` })
+    const { admin, dados } = criarAdminFalso({
+      videos_aluno: [aluno(7), aluno(3), aluno(1), aluno(5), aluno(2), aluno(4), aluno(6)],
+      respostas_professor: [resposta('r1', { criado_em: '2026-12-10T01:00:00.000Z' }), resposta('r2', { criado_em: '2026-12-10T02:00:00.000Z' })],
+    })
+    expect(await varrerPendentes(admin, bunnyFalso(processando), agora)).toBe(5)
+    // 1 de cada tabela reservado (os mais antigos), o resto pelos mais antigos entre as sobras.
+    expect(dados.respostas_professor.map((l) => l.id)).toEqual(['r2'])
+    expect(dados.videos_aluno.map((l) => l.id).sort()).toEqual(['a5', 'a6', 'a7'])
   })
 
   it('o limite de 5 por chamada vale para as duas tabelas juntas', async () => {

@@ -39,7 +39,13 @@ export async function sincronizarStatus(
   bunnyId: string,
   limites?: { maxBytes: number; maxSegundos?: number },
 ): Promise<ResultadoSincronia> {
-  const avaliacao = avaliarStatus(await bunny.obterVideo(bunnyId), limites)
+  const info = await bunny.obterVideo(bunnyId)
+  if (info === null) {
+    // O arquivo já não existe no Bunny: a linha não serve para mais nada.
+    const { error } = await admin.from(tabela).delete().eq('id', id)
+    return error ? { erro: true } : { apagado: true, motivo: 'falha' }
+  }
+  const avaliacao = avaliarStatus(info, limites)
   if (avaliacao.apagar) {
     if (!(await removerVideo(admin, bunny, tabela, id, bunnyId))) return { erro: true }
     return { apagado: true, motivo: avaliacao.motivo }
@@ -57,35 +63,42 @@ export async function sincronizarStatus(
 // NUNCA apaga sem perguntar ao Bunny: se ele diz que está pronto, só marca pronto
 // (ou apaga se passou dos limites: os do aluno para o vídeo do aluno, os do
 // professor para a resposta); se continua em processamento, é envio abandonado
-// e apaga. Falha na consulta: não apaga.
+// e apaga; se não existe mais (404), apaga a linha. Falha na consulta: não apaga.
 // O envio do aluno continua contando no limite semanal (envios_aluno).
-// No máximo 5 por vez (somando as duas tabelas).
+// No máximo 5 por vez, dos mais antigos, somando as duas tabelas; cada tabela
+// tem pelo menos 1 vaga reservada (uma não esconde a outra).
 export async function varrerPendentes(admin: ClienteServico, bunny: Bunny, agora: Date): Promise<number> {
-  const alvos: { tabela: Tabela; corte: string; limites?: { maxBytes: number; maxSegundos?: number } }[] = [
+  type Alvo = { tabela: Tabela; corte: string; limites?: { maxBytes: number; maxSegundos?: number } }
+  type Pendente = { id: string; bunny_video_id: string; criado_em: string; alvo: Alvo }
+  const alvos: Alvo[] = [
     { tabela: 'videos_aluno', corte: corteVarredura(agora), limites: LIMITE_ALUNO },
     { tabela: 'respostas_professor', corte: corteVarredura(agora, PRAZO_VARREDURA_RESPOSTA) },
   ]
-  let apagados = 0
-  let restante = MAX_VARREDURA
-  for (const { tabela, corte, limites } of alvos) {
-    if (restante <= 0) break
+  const listas: Pendente[][] = []
+  for (const alvo of alvos) {
     const { data } = await admin
-      .from(tabela)
-      .select('id, bunny_video_id')
+      .from(alvo.tabela)
+      .select('id, bunny_video_id, criado_em')
       .eq('pronto', false)
-      .lt('criado_em', corte)
-      .limit(restante)
-    for (const v of (data ?? []) as { id: string; bunny_video_id: string }[]) {
-      restante--
-      try {
-        const r = await sincronizarStatus(admin, bunny, tabela, v.id, v.bunny_video_id, limites)
-        if ('apagado' in r) apagados++
-        else if ('pronto' in r && !r.pronto && (await removerVideo(admin, bunny, tabela, v.id, v.bunny_video_id))) {
-          apagados++
-        }
-      } catch {
-        // Bunny fora do ar: não apaga nada; tenta de novo na próxima chamada.
+      .lt('criado_em', alvo.corte)
+      .order('criado_em', { ascending: true })
+      .limit(MAX_VARREDURA)
+    listas.push(((data ?? []) as Omit<Pendente, 'alvo'>[]).map((v) => ({ ...v, alvo })))
+  }
+  // 1 de cada tabela (o mais antigo) e o resto pelos mais antigos entre as sobras.
+  const reservados = listas.flatMap((l) => l.slice(0, 1))
+  const sobras = listas.flatMap((l) => l.slice(1)).sort((a, b) => a.criado_em.localeCompare(b.criado_em))
+  const fila = [...reservados, ...sobras.slice(0, MAX_VARREDURA - reservados.length)]
+  let apagados = 0
+  for (const { id, bunny_video_id, alvo } of fila) {
+    try {
+      const r = await sincronizarStatus(admin, bunny, alvo.tabela, id, bunny_video_id, alvo.limites)
+      if ('apagado' in r) apagados++
+      else if ('pronto' in r && !r.pronto && (await removerVideo(admin, bunny, alvo.tabela, id, bunny_video_id))) {
+        apagados++
       }
+    } catch {
+      // Bunny fora do ar: não apaga nada; tenta de novo na próxima chamada.
     }
   }
   return apagados
