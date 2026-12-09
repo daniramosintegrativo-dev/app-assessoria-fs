@@ -70,6 +70,13 @@ describe('App', () => {
     expect(screen.queryByRole('button', { name: 'Cadastrar aluno' })).not.toBeInTheDocument()
   })
 
+  it('aluno ativo vê a seção Abdominais com a própria etapa', async () => {
+    abrir({ sessao: true, perfil: aluno, abdominais: 'prancha', etapas: { u1: 'Etapa 3' } })
+    expect(await screen.findByRole('heading', { name: 'Abdominais' })).toBeInTheDocument()
+    expect(await screen.findByText('Sua etapa atual: Etapa 3')).toBeInTheDocument()
+    expect(screen.queryByRole('textbox', { name: 'Página de abdominais' })).not.toBeInTheDocument()
+  })
+
   it('professor vê a área de cadastro e a lista', async () => {
     abrir({ sessao: true, perfil: professor })
     expect(await screen.findByRole('button', { name: 'Cadastrar aluno' })).toBeInTheDocument()

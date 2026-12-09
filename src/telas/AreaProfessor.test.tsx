@@ -33,6 +33,20 @@ describe('AreaProfessor', () => {
     expect(screen.getByLabelText('Arquivo de vídeo')).not.toBeVisible()
   })
 
+  it('aba Abdominais abre o editor da página e a mantém montada ao trocar de aba', async () => {
+    const { cliente, falso } = criarClienteFalso({ abdominais: 'progressão' })
+    responder(falso)
+    render(<AreaProfessor cliente={cliente} />)
+    await userEvent.click(await screen.findByRole('tab', { name: 'Abdominais' }))
+    const caixa = await screen.findByLabelText('Página de abdominais')
+    expect(caixa).toHaveValue('progressão')
+    await userEvent.type(caixa, ' nova')
+    await userEvent.click(screen.getByRole('tab', { name: 'Alunos' }))
+    expect(screen.getByLabelText('Página de abdominais')).not.toBeVisible()
+    await userEvent.click(screen.getByRole('tab', { name: 'Abdominais' }))
+    expect(screen.getByLabelText('Página de abdominais')).toHaveValue('progressão nova')
+  })
+
   it('lista os alunos com nome, e-mail e situação', async () => {
     const { cliente, falso } = criarClienteFalso()
     responder(falso)
