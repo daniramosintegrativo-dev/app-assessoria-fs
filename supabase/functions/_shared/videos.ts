@@ -125,6 +125,29 @@ export type Pedido =
       id: string
     }
 
+// Quem pode cada ação. O handler decide o papel (perfil e e_aluno_ativo do banco) e
+// pergunta aqui; o que cada um VÊ ao assistir continua sendo decidido pelo RLS.
+export const ACOES_ALUNO = ['aluno_criar_upload', 'aluno_atualizar_status', 'aluno_apagar', 'aluno_revogar_imagem'] as const
+export const ACOES_PROFESSOR = [
+  'criar_upload',
+  'atualizar_status',
+  'apagar',
+  'professor_responder_upload',
+  'professor_resposta_status',
+  'professor_apagar_resposta',
+] as const
+const ACOES_ASSISTIR = ['assistir', 'assistir_aluno', 'assistir_resposta'] as const
+export const ACOES = [...ACOES_PROFESSOR, ...ACOES_ALUNO, ...ACOES_ASSISTIR]
+
+export function podeExecutar(
+  acao: Pedido['acao'],
+  quem: { ehProfessor: boolean; alunoAtivo: boolean },
+): boolean {
+  if ((ACOES_ALUNO as readonly string[]).includes(acao)) return quem.alunoAtivo
+  if ((ACOES_ASSISTIR as readonly string[]).includes(acao)) return true
+  return quem.ehProfessor
+}
+
 export type ResultadoPedido = { ok: true; pedido: Pedido } | { ok: false; erro: string }
 
 export function lerPedido(corpo: unknown): ResultadoPedido {

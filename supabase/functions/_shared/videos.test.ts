@@ -12,6 +12,10 @@ import {
   LIMITE_BYTES,
   LIMITE_SEMANAL,
   lerPedido,
+  ACOES,
+  ACOES_ALUNO,
+  ACOES_PROFESSOR,
+  podeExecutar,
   PRAZO_LINK,
   PRAZO_UPLOAD,
   PRAZO_UPLOAD_ALUNO,
@@ -356,5 +360,65 @@ describe('lerParaAssistir (sempre pelo leitor recebido)', () => {
     const fonte = readFileSync('supabase/functions/videos/index.ts', 'utf8')
     expect(fonte).toMatch(/lerParaAssistir\(cliente,/)
     expect(fonte).not.toMatch(/lerParaAssistir\(admin/)
+  })
+})
+
+describe('podeExecutar (trava de papel de cada ação)', () => {
+  it('o handler usa podeExecutar antes de qualquer ação', () => {
+    const fonte = readFileSync('supabase/functions/videos/index.ts', 'utf8')
+    expect(fonte).toMatch(/podeExecutar\(pedido\.acao, \{ ehProfessor, alunoAtivo \}\)/)
+  })
+
+  const professor = { ehProfessor: true, alunoAtivo: false }
+  const aluno = { ehProfessor: false, alunoAtivo: true }
+  const alunoInativo = { ehProfessor: false, alunoAtivo: false } // sem aceite, troca pendente etc.
+
+  it('as listas cobrem todas as ações que lerPedido aceita, sem repetir', () => {
+    const corpos = [
+      { acao: 'criar_upload', titulo: 't', prateleira: 'treino' },
+      { acao: 'aluno_criar_upload' },
+      { acao: 'aluno_revogar_imagem' },
+      { acao: 'professor_responder_upload', aluno_id: ID },
+      ...['atualizar_status', 'apagar', 'assistir', 'aluno_atualizar_status', 'aluno_apagar', 'assistir_aluno',
+        'professor_resposta_status', 'professor_apagar_resposta', 'assistir_resposta'].map((acao) => ({ acao, id: ID })),
+    ]
+    for (const c of corpos) expect(ACOES).toContain(c.acao)
+    expect(new Set(ACOES).size).toBe(ACOES.length)
+    expect(corpos).toHaveLength(ACOES.length)
+  })
+
+  it('ações do professor: só professor', () => {
+    expect(ACOES_PROFESSOR).toEqual(expect.arrayContaining([
+      'criar_upload', 'atualizar_status', 'apagar',
+      'professor_responder_upload', 'professor_resposta_status', 'professor_apagar_resposta',
+    ]))
+    for (const acao of ACOES_PROFESSOR) {
+      expect(podeExecutar(acao, professor), acao).toBe(true)
+      expect(podeExecutar(acao, aluno), acao).toBe(false)
+      expect(podeExecutar(acao, alunoInativo), acao).toBe(false)
+    }
+  })
+
+  it('ações do aluno: só aluno ativo (o professor não)', () => {
+    expect(ACOES_ALUNO).toEqual(['aluno_criar_upload', 'aluno_atualizar_status', 'aluno_apagar', 'aluno_revogar_imagem'])
+    for (const acao of ACOES_ALUNO) {
+      expect(podeExecutar(acao, aluno), acao).toBe(true)
+      expect(podeExecutar(acao, alunoInativo), acao).toBe(false)
+      expect(podeExecutar(acao, professor), acao).toBe(false)
+    }
+  })
+
+  it('assistir, assistir_aluno e assistir_resposta: liberadas (o RLS decide o que cada um vê)', () => {
+    for (const acao of ['assistir', 'assistir_aluno', 'assistir_resposta'] as const) {
+      for (const quem of [professor, aluno, alunoInativo]) expect(podeExecutar(acao, quem), acao).toBe(true)
+    }
+  })
+
+  it('toda ação listada cai em exatamente um grupo', () => {
+    const assistir = ['assistir', 'assistir_aluno', 'assistir_resposta']
+    for (const acao of ACOES) {
+      const grupos = [ACOES_PROFESSOR, ACOES_ALUNO, assistir].filter((g) => g.includes(acao))
+      expect(grupos, acao).toHaveLength(1)
+    }
   })
 })

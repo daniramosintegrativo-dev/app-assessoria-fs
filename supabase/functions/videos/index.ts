@@ -13,6 +13,7 @@ import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2.1
 import { criarBunny } from '../_shared/bunny.ts'
 import { removerVideo, sincronizarStatus, varrerPendentes, type ResultadoSincronia } from '../_shared/operacoes.ts'
 import {
+  ACOES_ALUNO,
   assinaturaUpload,
   BIBLIOTECAS,
   type Biblioteca,
@@ -20,6 +21,7 @@ import {
   LIMITE_ALUNO,
   lerParaAssistir,
   lerPedido,
+  podeExecutar,
   PRAZO_LINK,
   PRAZO_UPLOAD,
   PRAZO_UPLOAD_ALUNO,
@@ -76,12 +78,6 @@ async function respostaUpload(
 const respostaStatus = (r: ResultadoSincronia) =>
   'erro' in r ? responder({ erro: 'Não foi possível atualizar.' }, 500) : responder(r)
 
-// Ações em que o aluno envia e gerencia os próprios vídeos.
-const ACOES_ALUNO = ['aluno_criar_upload', 'aluno_atualizar_status', 'aluno_apagar', 'aluno_revogar_imagem']
-
-// Ações abertas a quem assiste; o RLS decide o que cada um vê.
-const ACOES_QUEM_ASSISTE = ['assistir', 'assistir_aluno', 'assistir_resposta']
-
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS })
   if (req.method !== 'POST') return responder({ erro: 'Método não permitido.' }, 405)
@@ -130,15 +126,14 @@ Deno.serve(async (req) => {
   if (!lido.ok) return responder({ erro: lido.erro }, 400)
   const pedido = lido.pedido
 
-  if (ACOES_ALUNO.includes(pedido.acao)) {
-    // Aluno ativo de verdade (aceite de privacidade e sem troca de senha pendente):
-    // quem decide é a mesma função do RLS, chamada com o token do usuário.
-    const { data: alunoAtivo } = await cliente.rpc('e_aluno_ativo')
-    if (alunoAtivo !== true) return responder({ erro: 'Acesso negado.' }, 403)
-  } else if (!ACOES_QUEM_ASSISTE.includes(pedido.acao) && !ehProfessor) {
-    // Só o professor gerencia os vídeos de aula. Quem assiste é decidido pelo RLS.
-    return responder({ erro: 'Acesso negado.' }, 403)
+  // Aluno ativo de verdade (aceite de privacidade e sem troca de senha pendente):
+  // quem decide é a mesma função do RLS, chamada com o token do usuário.
+  let alunoAtivo = false
+  if ((ACOES_ALUNO as readonly string[]).includes(pedido.acao)) {
+    const { data } = await cliente.rpc('e_aluno_ativo')
+    alunoAtivo = data === true
   }
+  if (!podeExecutar(pedido.acao, { ehProfessor, alunoAtivo })) return responder({ erro: 'Acesso negado.' }, 403)
 
   try {
     if (pedido.acao === 'assistir' || pedido.acao === 'assistir_aluno' || pedido.acao === 'assistir_resposta') {
