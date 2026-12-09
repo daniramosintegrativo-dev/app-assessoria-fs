@@ -55,13 +55,17 @@ describe('Privacidade', () => {
 
   it('cita os vídeos que o aluno envia (imagem e observação), se autorizar', () => {
     render(<Privacidade />)
-    expect(screen.getByText(/Os vídeos que você enviar ao professor \(sua imagem e a observação\), se você autorizar\. No futuro, conversas, com um aviso próprio antes\./)).toBeInTheDocument()
+    expect(screen.getByText(/Os vídeos que você enviar ao professor \(sua imagem e a observação\), se você autorizar\. Os vídeos e comentários que o professor enviar para você\. No futuro, conversas, com um aviso próprio antes\./)).toBeInTheDocument()
     expect(screen.queryByText(/No futuro, vídeos e conversas/)).not.toBeInTheDocument()
+  })
+
+  it('a versão é 2026-12-10 (respostas do professor)', () => {
+    expect(VERSAO_PRIVACIDADE).toBe('2026-12-10')
   })
 
   it('cita o Bunny e as regiões onde os vídeos ficam', () => {
     render(<Privacidade />)
-    expect(screen.getByText(/Os vídeos do app, inclusive os que você envia ao professor, ficam no Bunny \(bunny\.net\)/)).toHaveTextContent(
+    expect(screen.getByText(/Os vídeos do app, inclusive os que você envia ao professor e os que ele envia para você, ficam no Bunny \(bunny\.net\)/)).toHaveTextContent(
       'Alemanha, com cópias em São Paulo, Estados Unidos e Singapura. Ao assistir, o Bunny recebe dados técnicos de acesso (como endereço IP).',
     )
   })

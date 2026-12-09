@@ -1,6 +1,6 @@
 # Sua privacidade
 
-Texto mostrado ao aluno no primeiro acesso (versão 2026-12-08). É o mesmo de
+Texto mostrado ao aluno no primeiro acesso (versão 2026-12-10). É o mesmo de
 `src/telas/Privacidade.tsx`; ao mudar um, mude o outro e a versão (veja D16).
 Revisável por profissional de direito.
 
@@ -8,7 +8,7 @@ Revisável por profissional de direito.
 Responsável: Daniel Augusto Maciel Ramos (CNPJ 54.216.793/0001-00), da Físico Sagrado.
 
 ## Quais dados
-Seu nome, seu e-mail, sua ficha de treino, as anotações de carga que você escreve, a data do seu aceite e registros técnicos de acesso (data de login, endereço IP). Os vídeos que você enviar ao professor (sua imagem e a observação), se você autorizar. No futuro, conversas, com um aviso próprio antes.
+Seu nome, seu e-mail, sua ficha de treino, as anotações de carga que você escreve, a data do seu aceite e registros técnicos de acesso (data de login, endereço IP). Os vídeos que você enviar ao professor (sua imagem e a observação), se você autorizar. Os vídeos e comentários que o professor enviar para você. No futuro, conversas, com um aviso próprio antes.
 
 ## Para quê
 Usamos seus dados para prestar o serviço de assessoria que você contratou: acompanhar e orientar o seu treino.
@@ -19,7 +19,7 @@ Só você e o professor. Os serviços que hospedam o app (Supabase e Cloudflare)
 ## Onde ficam
 No Supabase, com servidores em São Paulo. A Cloudflare entrega o app para abrir no seu celular.
 
-Os vídeos do app, inclusive os que você envia ao professor, ficam no Bunny (bunny.net), que guarda e entrega os vídeos a partir da Alemanha, com cópias em São Paulo, Estados Unidos e Singapura. Ao assistir, o Bunny recebe dados técnicos de acesso (como endereço IP).
+Os vídeos do app, inclusive os que você envia ao professor e os que ele envia para você, ficam no Bunny (bunny.net), que guarda e entrega os vídeos a partir da Alemanha, com cópias em São Paulo, Estados Unidos e Singapura. Ao assistir, o Bunny recebe dados técnicos de acesso (como endereço IP).
 
 ## Por quanto tempo
 Enquanto você for aluno. Quando você deixar de ser aluno, seus dados são apagados a pedido ou depois de 6 meses sem uso (a limpeza automática ainda está sendo implantada).
@@ -30,7 +30,7 @@ Você pode ver, corrigir e apagar seus dados e pedir a exclusão; sem os dados n
 ## Um pedido
 Não escreva dados de saúde (dores, lesões, remédios) nas anotações.
 
-Versão de 8 de dezembro de 2026.
+Versão de 10 de dezembro de 2026.
 
 ## Autorização de imagem
 Texto mostrado ao aluno antes do primeiro envio de vídeo (versão 2026-12-08, `versao_imagem_atual()` no banco e `VERSAO_IMAGEM` em `src/lib/videosAluno.ts`; texto em `src/telas/MeusVideos.tsx`). É o "aviso próprio" dos vídeos; versão separada da do aviso geral. O aluno pode retirá-la quando quiser (todos os vídeos são apagados).

@@ -198,6 +198,7 @@ com título neutro `resposta-<8 do id>-<data>`. Só o aluno destinatário (ativo
 com aceite) e o professor veem; o aluno só assiste, não apaga. Se o aluno apagar
 o vídeo dele, a resposta continua e passa a aparecer como avulsa. Limites do
 professor (4 GB); a varredura apaga resposta que não ficou pronta em 6 h, sempre
-consultando o Bunny antes. Pendências em `docs/SUPABASE.md`: apagar também as
-respostas no Bunny ao excluir perfil (issue 18) e decidir se o aviso geral de
-privacidade passa a mencionar as respostas.
+consultando o Bunny antes. O aviso geral de privacidade passou à
+versão 2026-12-10 e cita os vídeos e comentários que o professor envia ao aluno
+(todo aluno aceita de novo, D16). Pendência em `docs/SUPABASE.md`: apagar também
+as respostas no Bunny ao excluir perfil (issue 18).

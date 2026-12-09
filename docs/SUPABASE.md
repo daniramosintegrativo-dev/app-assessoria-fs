@@ -71,6 +71,7 @@ testes de `supabase/tests/`. Não toca no Supabase de verdade.
 | `20261207000100_privacidade_videos_aluno.sql` | Versão do aviso de privacidade 2026-12-08 (vídeos que o aluno envia): todo aluno aceita de novo (D16) | não (a automação aplica ao juntar o PR) |
 | `20261209000000_abdominais.sql` | Tabela `abdominais` (página única, uma linha só com id 1; todos os alunos ativos leem, só o professor edita) e `etapas_abdominais` (etapa atual de cada aluno, até 200 caracteres: o aluno ativo lê a própria, só o professor escreve, e só para perfil de aluno) (issue 08) | não (a automação aplica ao juntar o PR) |
 | `20261210000000_respostas_professor.sql` | Tabela `respostas_professor` (vídeo do professor ao aluno, ligado a um vídeo do aluno ou avulso, comentário até 1000 caracteres; RLS: o professor e o aluno destinatário ativo leem, só a função `videos` escreve; gatilho recusa ligar a vídeo de outro aluno; se o aluno apagar o vídeo dele a resposta fica com `video_aluno_id` nulo, ou seja, avulsa) (D20, issue 13) | não (a automação aplica ao juntar o PR) |
+| `20261210000100_privacidade_respostas.sql` | Versão do aviso de privacidade 2026-12-10 (cita os vídeos e comentários que o professor envia ao aluno): todo aluno aceita de novo (D16, D20) | não (a automação aplica ao juntar o PR) |
 
 Depois de aplicar a migração, publique de novo a função `gerenciar-aluno`
 (ela passou a chamar `encerrar_sessoes`).
@@ -277,15 +278,6 @@ tabela `respostas_professor`):
   respostas do professor (`respostas_professor`) ANTES de apagar o perfil. A linha
   cai em cascata, mas o arquivo no Bunny não: ficariam vídeos órfãos sobre o
   treino de ex-aluno. Junto com a limpeza dos vídeos do aluno.
-- PENDÊNCIA (privacidade; decisão do orquestrador): o aviso geral (2026-12-08)
-  não é falso com as respostas (elas ficam no Bunny, que o aviso já cita, e só o
-  aluno e o professor veem), mas não as menciona em "Quais dados". Sugestão de
-  redação, em "Quais dados", depois da frase dos vídeos do aluno: "Os vídeos e
-  comentários que o professor enviar para você." e, em "Onde ficam": "Os vídeos do
-  app, inclusive os que você envia ao professor e os que ele envia para você,
-  ficam no Bunny". Mudar o texto exige nova versão (migração +
-  `src/lib/privacidade.ts` + `docs/PRIVACIDADE.md`) e todo aluno aceita de novo.
-  Nada disto foi alterado na issue 13.
 - Segredos (Edge Functions → Secrets): `BUNNY_AULAS_API_KEY`,
   `BUNNY_AULAS_TOKEN_KEY` e, desde a issue 12, `BUNNY_FEEDBACK_API_KEY` e
   `BUNNY_FEEDBACK_TOKEN_KEY` (conferir se estão salvos antes de publicar).
