@@ -3,7 +3,7 @@
 
 // IDs de biblioteca não são segredo. As chaves ficam nos secrets do Supabase
 // (só o NOME do secret aparece aqui). A biblioteca de feedback (821403) guarda
-// os vídeos do aluno (issue 12) e, depois, as respostas do professor (issue 13).
+// os vídeos do aluno (issue 12) e as respostas do professor (issue 13).
 export const BIBLIOTECAS = {
   aulas: { id: '821401', segredoChave: 'BUNNY_AULAS_API_KEY', segredoToken: 'BUNNY_AULAS_TOKEN_KEY' },
   feedback: { id: '821403', segredoChave: 'BUNNY_FEEDBACK_API_KEY', segredoToken: 'BUNNY_FEEDBACK_TOKEN_KEY' },
@@ -31,9 +31,11 @@ export const LIMITE_ALUNO = { maxBytes: 200 * 1024 ** 2, maxSegundos: 65 }
 
 // Vídeo de aluno que não ficou pronto em 2 h é apagado (envio abandonado).
 export const PRAZO_VARREDURA = 2 * 60 * 60
+// Resposta do professor (arquivo grande, upload de até 3 h): só depois de 6 h.
+export const PRAZO_VARREDURA_RESPOSTA = 6 * 60 * 60
 export const MAX_VARREDURA = 5
-export const corteVarredura = (agora: Date): string =>
-  new Date(agora.getTime() - PRAZO_VARREDURA * 1000).toISOString()
+export const corteVarredura = (agora: Date, prazo = PRAZO_VARREDURA): string =>
+  new Date(agora.getTime() - prazo * 1000).toISOString()
 
 export type Avaliacao =
   | { apagar: false; pronto: boolean; duracao: number | null }
@@ -92,6 +94,13 @@ export function tituloAluno(alunoId: string, agora: Date): string {
   return `aluno-${alunoId.slice(0, 8)}-${data}`
 }
 
+// Título da resposta do professor no Bunny: só o começo do id da resposta e a
+// data (de São Paulo); nada de nome do aluno nem do professor.
+export function tituloResposta(id: string, agora: Date): string {
+  const data = agora.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
+  return `resposta-${id.slice(0, 8)}-${data}`
+}
+
 // Status do Bunny: 4 = finalizado (pronto para assistir).
 export const statusPronto = (status: unknown): boolean => status === 4
 
@@ -101,10 +110,43 @@ export type Pedido =
   | { acao: 'criar_upload'; titulo: string; descricao: string; prateleira: Prateleira }
   | { acao: 'aluno_criar_upload'; observacao: string }
   | { acao: 'aluno_revogar_imagem' }
+  | { acao: 'professor_responder_upload'; aluno_id: string; video_aluno_id: string | null; comentario: string }
   | {
-      acao: 'atualizar_status' | 'apagar' | 'assistir' | 'aluno_atualizar_status' | 'aluno_apagar' | 'assistir_aluno'
+      acao:
+        | 'atualizar_status'
+        | 'apagar'
+        | 'assistir'
+        | 'aluno_atualizar_status'
+        | 'aluno_apagar'
+        | 'assistir_aluno'
+        | 'professor_resposta_status'
+        | 'professor_apagar_resposta'
+        | 'assistir_resposta'
       id: string
     }
+
+// Quem pode cada ação. O handler decide o papel (perfil e e_aluno_ativo do banco) e
+// pergunta aqui; o que cada um VÊ ao assistir continua sendo decidido pelo RLS.
+export const ACOES_ALUNO = ['aluno_criar_upload', 'aluno_atualizar_status', 'aluno_apagar', 'aluno_revogar_imagem'] as const
+export const ACOES_PROFESSOR = [
+  'criar_upload',
+  'atualizar_status',
+  'apagar',
+  'professor_responder_upload',
+  'professor_resposta_status',
+  'professor_apagar_resposta',
+] as const
+const ACOES_ASSISTIR = ['assistir', 'assistir_aluno', 'assistir_resposta'] as const
+export const ACOES = [...ACOES_PROFESSOR, ...ACOES_ALUNO, ...ACOES_ASSISTIR]
+
+export function podeExecutar(
+  acao: Pedido['acao'],
+  quem: { ehProfessor: boolean; alunoAtivo: boolean },
+): boolean {
+  if ((ACOES_ALUNO as readonly string[]).includes(acao)) return quem.alunoAtivo
+  if ((ACOES_ASSISTIR as readonly string[]).includes(acao)) return true
+  return quem.ehProfessor
+}
 
 export type ResultadoPedido = { ok: true; pedido: Pedido } | { ok: false; erro: string }
 
@@ -135,6 +177,24 @@ export function lerPedido(corpo: unknown): ResultadoPedido {
       }
       return { ok: true, pedido: { acao: 'aluno_criar_upload', observacao: observacao.trim() } }
     }
+    case 'professor_responder_upload': {
+      if (typeof c.aluno_id !== 'string' || !FORMATO_UUID.test(c.aluno_id)) {
+        return { ok: false, erro: 'Aluno inválido.' }
+      }
+      // Sem vídeo (ausente ou nulo) = resposta avulsa.
+      const video = c.video_aluno_id ?? null
+      if (video !== null && (typeof video !== 'string' || !FORMATO_UUID.test(video))) {
+        return { ok: false, erro: 'Vídeo inválido.' }
+      }
+      const comentario = c.comentario === undefined ? '' : c.comentario
+      if (typeof comentario !== 'string' || comentario.trim().length > 1000) {
+        return { ok: false, erro: 'O comentário pode ter até 1000 caracteres.' }
+      }
+      return {
+        ok: true,
+        pedido: { acao: 'professor_responder_upload', aluno_id: c.aluno_id, video_aluno_id: video, comentario: comentario.trim() },
+      }
+    }
     case 'aluno_revogar_imagem':
       return { ok: true, pedido: { acao: 'aluno_revogar_imagem' } }
     case 'atualizar_status':
@@ -143,6 +203,9 @@ export function lerPedido(corpo: unknown): ResultadoPedido {
     case 'aluno_atualizar_status':
     case 'aluno_apagar':
     case 'assistir_aluno':
+    case 'professor_resposta_status':
+    case 'professor_apagar_resposta':
+    case 'assistir_resposta':
       if (typeof c.id !== 'string' || !FORMATO_UUID.test(c.id)) {
         return { ok: false, erro: 'Vídeo inválido.' }
       }
@@ -173,12 +236,13 @@ export type LeitorVideos = { from: (tabela: string) => any }
 
 export async function lerParaAssistir(
   leitor: LeitorVideos,
-  acao: 'assistir' | 'assistir_aluno',
+  acao: 'assistir' | 'assistir_aluno' | 'assistir_resposta',
   id: string,
 ): Promise<{ bunny_video_id: string; biblioteca: Biblioteca; pronto: boolean } | null> {
-  const aluno = acao === 'assistir_aluno'
+  // Vídeo do aluno e resposta do professor moram na biblioteca de feedback.
+  const aluno = acao !== 'assistir'
   const { data } = await leitor
-    .from(aluno ? 'videos_aluno' : 'videos')
+    .from(acao === 'assistir' ? 'videos' : acao === 'assistir_aluno' ? 'videos_aluno' : 'respostas_professor')
     .select(aluno ? 'bunny_video_id, pronto' : 'bunny_video_id, biblioteca, pronto')
     .eq('id', id)
     .maybeSingle()

@@ -37,8 +37,14 @@ describe('criarBunny', () => {
     expect(f.mock.calls[0][0]).toBe(`https://video.bunnycdn.com/library/821401/videos/${ID}`)
   })
 
-  it('obterVideo falha em erro HTTP', async () => {
-    await expect(criarBunny(falso({ status: 404 }), '1', 'k').obterVideo(ID)).rejects.toThrow()
+  it('obterVideo devolve null quando o Bunny diz 404 (o vídeo não existe mais)', async () => {
+    expect(await criarBunny(falso({ status: 404 }), '1', 'k').obterVideo(ID)).toBeNull()
+  })
+
+  it('obterVideo falha em qualquer outro erro HTTP (não confundir com "não existe")', async () => {
+    for (const status of [401, 403, 429, 500, 503]) {
+      await expect(criarBunny(falso({ status }), '1', 'k').obterVideo(ID)).rejects.toThrow()
+    }
   })
 
   it('apagarVideo usa DELETE e tolera 404', async () => {

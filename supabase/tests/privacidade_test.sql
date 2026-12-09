@@ -120,7 +120,7 @@ do $$ begin
   assert not has_table_privilege('anon', 'public.aceites_privacidade', 'select'), 'anon não lê';
   assert (select relrowsecurity from pg_class where oid = 'public.aceites_privacidade'::regclass),
     'RLS deve estar ativo no histórico';
-  assert public.versao_privacidade_atual() = '2026-12-08', 'versão atual única';
+  assert public.versao_privacidade_atual() = '2026-12-10', 'versão atual única';
 end $$;
 
 -- 6. Versão antiga (aceite de texto anterior) bloqueia de novo.

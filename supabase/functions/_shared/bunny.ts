@@ -30,8 +30,11 @@ export function criarBunny(fetchFn: FetchFn, biblioteca: string, chaveApi: strin
       return guid
     },
 
-    async obterVideo(id: string): Promise<{ status: unknown; length: unknown; storageSize: unknown }> {
+    // null = o Bunny diz 404 (o vídeo não existe mais). Qualquer outro erro lança:
+    // quem chama não pode confundir "fora do ar" com "não existe".
+    async obterVideo(id: string): Promise<{ status: unknown; length: unknown; storageSize: unknown } | null> {
       const r = await chamar(`/${id}`, 'GET')
+      if (r.status === 404) return null
       if (!r.ok) throw new Error('bunny')
       const { status, length, storageSize } = (await r.json()) as {
         status?: unknown

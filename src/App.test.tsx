@@ -56,6 +56,17 @@ describe('App', () => {
     expect(screen.getByRole('region', { name: 'Autorização de imagem' })).toBeInTheDocument()
   })
 
+  it('aluno ativo vê a seção "Respostas do professor" e o professor não', async () => {
+    abrir({ sessao: true, perfil: aluno })
+    expect(await screen.findByRole('heading', { name: 'Respostas do professor' })).toBeInTheDocument()
+  })
+
+  it('professor não vê a seção de respostas na tela inicial', async () => {
+    abrir({ sessao: true, perfil: professor })
+    await screen.findByRole('button', { name: 'Cadastrar aluno' })
+    expect(screen.queryByRole('heading', { name: 'Respostas do professor' })).not.toBeInTheDocument()
+  })
+
   it('professor não vê a seção de vídeos do aluno na tela inicial', async () => {
     abrir({ sessao: true, perfil: professor })
     await screen.findByRole('button', { name: 'Cadastrar aluno' })

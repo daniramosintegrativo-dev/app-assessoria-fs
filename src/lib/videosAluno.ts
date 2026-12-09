@@ -153,4 +153,4 @@ export const MOTIVO_APAGADO_ALUNO = {
 // Data para a tela (dia/mês/ano, horário de São Paulo).
 export const formatarData = (iso: string) => new Date(iso).toLocaleDateString('pt-BR', { timeZone: FUSO })
 
-export const situacaoAluno = (v: VideoAluno) => (v.pronto ? 'Pronto' : 'Processando')
+export const situacaoAluno = (v: { pronto: boolean }) => (v.pronto ? 'Pronto' : 'Processando')

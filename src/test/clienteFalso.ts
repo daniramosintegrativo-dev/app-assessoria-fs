@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { vi } from 'vitest'
 import type { Anotacao, Perfil, Treino, Video } from '../lib/tipos'
+import type { RespostaProfessor } from '../lib/respostasProfessor'
 import type { VideoAluno } from '../lib/videosAluno'
 
 type Opcoes = {
@@ -27,6 +28,9 @@ type Opcoes = {
   // Vídeos enviados por alunos (a tela filtra por aluno_id). falhaVideosAluno: ler devolve erro.
   videosAluno?: VideoAluno[]
   falhaVideosAluno?: boolean
+  // Respostas do professor (a tela filtra por aluno_id). falhaRespostas: ler devolve erro.
+  respostas?: RespostaProfessor[]
+  falhaRespostas?: boolean
   // Página de abdominais (texto) e etapas por aluno (alunoId -> etapa).
   // falhaAbdominais: gravar devolve erro; semEfeitoAbdominais: gravar não afeta linha;
   // falhaConsultaAbdominais: ler devolve erro.
@@ -55,6 +59,8 @@ export function criarClienteFalso({
   semEfeitoVideos = false,
   videosAluno = [],
   falhaVideosAluno = false,
+  respostas = [],
+  falhaRespostas = false,
   abdominais = '',
   etapas = {},
   falhaAbdominais = false,
@@ -80,6 +86,8 @@ export function criarClienteFalso({
         ? tabelaVideosFalsa(videos, falhaVideos, semEfeitoVideos)
         : tabela === 'videos_aluno'
         ? tabelaVideosAlunoFalsa(videosAluno, falhaVideosAluno)
+        : tabela === 'respostas_professor'
+        ? tabelaRespostasFalsa(respostas, falhaRespostas)
         : tabela === 'abdominais'
         ? tabelaAbdominaisFalsa(pagina, falhaAbdominais, semEfeitoAbdominais, falhaConsultaAbdominais)
         : tabela === 'etapas_abdominais'
@@ -207,6 +215,23 @@ function tabelaVideosAlunoFalsa(guardados: VideoAluno[], falha: boolean) {
   const executar = () => {
     if (falha) return { data: null, error: { message: 'falhou' } }
     const lista = guardados.filter((v) => !filtros.aluno_id || v.aluno_id === filtros.aluno_id)
+    return { data: lista.sort((a, b) => b.criado_em.localeCompare(a.criado_em)), error: null }
+  }
+  const api = {
+    eq: (coluna: string, valor: unknown) => ((filtros[coluna] = valor), api),
+    order: () => api,
+    then: (ok: (r: ReturnType<typeof executar>) => unknown) => Promise.resolve(executar()).then(ok),
+  }
+  return { select: () => api }
+}
+
+// Tabela respostas_professor de mentira: só leitura (como o app), filtrada por
+// aluno_id e ordenada do mais recente para o mais antigo.
+function tabelaRespostasFalsa(guardadas: RespostaProfessor[], falha: boolean) {
+  const filtros: Record<string, unknown> = {}
+  const executar = () => {
+    if (falha) return { data: null, error: { message: 'falhou' } }
+    const lista = guardadas.filter((r) => !filtros.aluno_id || r.aluno_id === filtros.aluno_id)
     return { data: lista.sort((a, b) => b.criado_em.localeCompare(a.criado_em)), error: null }
   }
   const api = {

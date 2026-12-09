@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { useEffect, useState } from 'react'
-import { formatarDuracao } from '../lib/videos'
+import { envioTus, formatarDuracao, type EnvioTus } from '../lib/videos'
 import {
   formatarData,
   linkAssistirAluno,
@@ -9,15 +9,31 @@ import {
   type VideoAluno,
 } from '../lib/videosAluno'
 import PlayerVideo from './PlayerVideo'
+import RespostaProfessor, { type AlvoResposta } from './RespostaProfessor'
 
-// Vídeos que o aluno enviou, na ficha dele (professor). Só leitura: assistir.
-// A resposta em vídeo do professor é a issue 13.
-export default function VideosDoAluno({ cliente, alunoId }: { cliente: SupabaseClient; alunoId: string }) {
+// Vídeos que o aluno enviou, na ficha dele (professor): assistir e responder em
+// vídeo (ligada ao vídeo do aluno ou avulsa). Não apaga o vídeo do aluno.
+// "enviar", "intervaloMs" e "maxMs" existem para os testes (ver RespostaProfessor).
+export default function VideosDoAluno({
+  cliente,
+  alunoId,
+  enviar = envioTus,
+  intervaloMs,
+  maxMs,
+}: {
+  cliente: SupabaseClient
+  alunoId: string
+  enviar?: EnvioTus
+  intervaloMs?: number
+  maxMs?: number
+}) {
   const [videos, setVideos] = useState<VideoAluno[]>([])
   const [carregando, setCarregando] = useState(true)
   const [erroLista, setErroLista] = useState(false)
   const [erro, setErro] = useState('')
   const [player, setPlayer] = useState<string | null>(null)
+  // Formulário de resposta aberto (null = fechado).
+  const [alvo, setAlvo] = useState<AlvoResposta | null>(null)
 
   useEffect(() => {
     let atual = true
@@ -65,15 +81,31 @@ export default function VideosDoAluno({ cliente, alunoId }: { cliente: SupabaseC
                       {v.duracao_segundos != null && ` · ${formatarDuracao(v.duracao_segundos)}`}
                     </div>
                   </div>
-                  {v.pronto && (
-                    <div className="linha">
+                  <div className="linha">
+                    {v.pronto && (
                       <button className="botao botao--leve" type="button" onClick={() => assistir(v.id)}>Assistir</button>
-                    </div>
-                  )}
+                    )}
+                    <button className="botao botao--leve" type="button" onClick={() => setAlvo({ videoId: v.id })}>
+                      Responder com vídeo
+                    </button>
+                  </div>
                 </li>
               ))}
             </ul>
           )}
+          <button className="botao botao--leve" type="button" onClick={() => setAlvo({ videoId: null })}>
+            Enviar vídeo avulso para este aluno
+          </button>
+          <RespostaProfessor
+            cliente={cliente}
+            alunoId={alunoId}
+            videosDoAluno={videos}
+            alvo={alvo}
+            aoFechar={() => setAlvo(null)}
+            enviar={enviar}
+            intervaloMs={intervaloMs}
+            maxMs={maxMs}
+          />
         </>
       )}
     </section>
