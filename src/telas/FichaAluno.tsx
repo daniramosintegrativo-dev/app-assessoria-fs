@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { useEffect, useState } from 'react'
+import EtapaAbdominais from './EtapaAbdominais'
 import AnotacoesProfessor from './AnotacoesProfessor'
 import VideosDoAluno from './VideosDoAluno'
 import { marcar } from '../lib/pendencias'
@@ -145,6 +146,9 @@ export default function FichaAluno({
           )}
         </>
       )}
+
+      <h2>Abdominais</h2>
+      <EtapaAbdominais cliente={cliente} alunoId={aluno.id} />
 
       <AnotacoesProfessor cliente={cliente} alunoId={aluno.id} />
       <VideosDoAluno cliente={cliente} alunoId={aluno.id} />
