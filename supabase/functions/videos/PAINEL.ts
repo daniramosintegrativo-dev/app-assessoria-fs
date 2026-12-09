@@ -1,6 +1,6 @@
 // ARQUIVO GERADO por `npm run build:function`. Não edite: mude os arquivos
 // em supabase/functions/ e gere de novo. Cole tudo no editor do painel.
-import { createClient } from 'npm:@supabase/supabase-js@2.117.3'
+import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2.117.3'
 
 // ---- _shared/bunny.ts ----
 // Chamadas HTTP à API do Bunny Stream, com fetch injetável (testável sem rede).
@@ -59,10 +59,11 @@ function criarBunny(fetchFn: FetchFn, biblioteca: string, chaveApi: string) {
 // também é testada com vitest.
 
 // IDs de biblioteca não são segredo. As chaves ficam nos secrets do Supabase
-// (só o NOME do secret aparece aqui). A biblioteca de feedback (821403,
-// issues 12/13) entra aqui quando for implementada.
+// (só o NOME do secret aparece aqui). A biblioteca de feedback (821403) guarda
+// os vídeos do aluno (issue 12) e, depois, as respostas do professor (issue 13).
 const BIBLIOTECAS = {
   aulas: { id: '821401', segredoChave: 'BUNNY_AULAS_API_KEY', segredoToken: 'BUNNY_AULAS_TOKEN_KEY' },
+  feedback: { id: '821403', segredoChave: 'BUNNY_FEEDBACK_API_KEY', segredoToken: 'BUNNY_FEEDBACK_TOKEN_KEY' },
 } as const
 
 type Biblioteca = keyof typeof BIBLIOTECAS
@@ -73,22 +74,46 @@ const ehBiblioteca = (valor: unknown): valor is Biblioteca =>
 
 // Prazos (segundos): assinatura de upload e link do player.
 const PRAZO_UPLOAD = 3 * 60 * 60
+// O aluno tem 1 h (vídeo de até 1 minuto); sobra tempo mesmo em rede fraca.
+const PRAZO_UPLOAD_ALUNO = 60 * 60
 const PRAZO_LINK = 2 * 60 * 60
 
 // Maior arquivo aceito (o mesmo limite vale na tela do professor).
 const LIMITE_BYTES = 4 * 1024 ** 3
 
+// Vídeo do aluno (issue 12, D19): até 6 por semana, 200 MB e 1 minuto
+// (65 s no servidor: folga para a duração que o Bunny mede).
+const LIMITE_SEMANAL = 6
+const LIMITE_ALUNO = { maxBytes: 200 * 1024 ** 2, maxSegundos: 65 }
+
+// Vídeo de aluno que não ficou pronto em 2 h é apagado (envio abandonado).
+const PRAZO_VARREDURA = 2 * 60 * 60
+const MAX_VARREDURA = 5
+const corteVarredura = (agora: Date): string =>
+  new Date(agora.getTime() - PRAZO_VARREDURA * 1000).toISOString()
+
 type Avaliacao =
   | { apagar: false; pronto: boolean; duracao: number | null }
-  | { apagar: true; motivo: 'grande_demais' | 'falha' }
+  | { apagar: true; motivo: 'grande_demais' | 'longo_demais' | 'falha' }
 
 // Decide o que fazer com o vídeo a partir do que o Bunny informa.
 // Status do Bunny: 5 = erro de processamento, 6 = falha no envio.
-function avaliarStatus(info: { status: unknown; length: unknown; storageSize: unknown }): Avaliacao {
-  if (typeof info.storageSize === 'number' && info.storageSize > LIMITE_BYTES) {
+// Sem limites informados vale o do professor (4 GB, qualquer duração).
+function avaliarStatus(
+  info: { status: unknown; length: unknown; storageSize: unknown },
+  limites: { maxBytes: number; maxSegundos?: number } = { maxBytes: LIMITE_BYTES },
+): Avaliacao {
+  if (typeof info.storageSize === 'number' && info.storageSize > limites.maxBytes) {
     return { apagar: true, motivo: 'grande_demais' }
   }
   if (info.status === 5 || info.status === 6) return { apagar: true, motivo: 'falha' }
+  if (
+    limites.maxSegundos !== undefined &&
+    typeof info.length === 'number' &&
+    info.length > limites.maxSegundos + 0.5 // arredonda como a duração gravada
+  ) {
+    return { apagar: true, motivo: 'longo_demais' }
+  }
   const duracao = typeof info.length === 'number' && info.length >= 0 ? Math.round(info.length) : null
   return { apagar: false, pronto: statusPronto(info.status), duracao }
 }
@@ -117,6 +142,13 @@ async function urlAssistir(
   return `https://iframe.mediadelivery.net/embed/${biblioteca}/${videoId}?token=${token}&expires=${expira}`
 }
 
+// Título do vídeo do aluno no Bunny: só o começo do id e a data (de São Paulo),
+// sem nome nem e-mail (o Bunny não precisa de dados pessoais).
+function tituloAluno(alunoId: string, agora: Date): string {
+  const data = agora.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
+  return `aluno-${alunoId.slice(0, 8)}-${data}`
+}
+
 // Status do Bunny: 4 = finalizado (pronto para assistir).
 const statusPronto = (status: unknown): boolean => status === 4
 
@@ -124,7 +156,12 @@ const FORMATO_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 type Pedido =
   | { acao: 'criar_upload'; titulo: string; descricao: string; prateleira: Prateleira }
-  | { acao: 'atualizar_status' | 'apagar' | 'assistir'; id: string }
+  | { acao: 'aluno_criar_upload'; observacao: string }
+  | { acao: 'aluno_revogar_imagem' }
+  | {
+      acao: 'atualizar_status' | 'apagar' | 'assistir' | 'aluno_atualizar_status' | 'aluno_apagar' | 'assistir_aluno'
+      id: string
+    }
 
 type ResultadoPedido = { ok: true; pedido: Pedido } | { ok: false; erro: string }
 
@@ -148,9 +185,21 @@ function lerPedido(corpo: unknown): ResultadoPedido {
       }
       return { ok: true, pedido: { acao: 'criar_upload', titulo, descricao, prateleira: c.prateleira as Prateleira } }
     }
+    case 'aluno_criar_upload': {
+      const observacao = c.observacao === undefined ? '' : c.observacao
+      if (typeof observacao !== 'string' || observacao.trim().length > 500) {
+        return { ok: false, erro: 'A observação pode ter até 500 caracteres.' }
+      }
+      return { ok: true, pedido: { acao: 'aluno_criar_upload', observacao: observacao.trim() } }
+    }
+    case 'aluno_revogar_imagem':
+      return { ok: true, pedido: { acao: 'aluno_revogar_imagem' } }
     case 'atualizar_status':
     case 'apagar':
     case 'assistir':
+    case 'aluno_atualizar_status':
+    case 'aluno_apagar':
+    case 'assistir_aluno':
       if (typeof c.id !== 'string' || !FORMATO_UUID.test(c.id)) {
         return { ok: false, erro: 'Vídeo inválido.' }
       }
@@ -160,11 +209,166 @@ function lerPedido(corpo: unknown): ResultadoPedido {
   }
 }
 
+// Aviso do webhook do Bunny: {VideoLibraryId, VideoGuid, Status}. O corpo é só um
+// AVISO (qualquer um pode mandar): daqui sai apenas qual vídeo olhar; o estado
+// real vem da API do Bunny. null = formato inválido ou biblioteca desconhecida.
+function lerAvisoBunny(corpo: unknown): { biblioteca: Biblioteca; guid: string } | null {
+  if (typeof corpo !== 'object' || corpo === null || Array.isArray(corpo)) return null
+  const c = corpo as Record<string, unknown>
+  if (typeof c.VideoGuid !== 'string' || !FORMATO_UUID.test(c.VideoGuid)) return null
+  if (typeof c.Status !== 'number') return null
+  if (typeof c.VideoLibraryId !== 'number' && typeof c.VideoLibraryId !== 'string') return null
+  const id = String(c.VideoLibraryId)
+  const biblioteca = (Object.keys(BIBLIOTECAS) as Biblioteca[]).find((nome) => BIBLIOTECAS[nome].id === id)
+  return biblioteca ? { biblioteca, guid: c.VideoGuid } : null
+}
+
+// Leitura para assistir: SEMPRE pelo leitor recebido, que o handler faz ser o
+// cliente DO USUÁRIO (o RLS decide quem vê). Nunca passe o cliente de serviço.
+// deno-lint-ignore no-explicit-any
+type LeitorVideos = { from: (tabela: string) => any }
+
+async function lerParaAssistir(
+  leitor: LeitorVideos,
+  acao: 'assistir' | 'assistir_aluno',
+  id: string,
+): Promise<{ bunny_video_id: string; biblioteca: Biblioteca; pronto: boolean } | null> {
+  const aluno = acao === 'assistir_aluno'
+  const { data } = await leitor
+    .from(aluno ? 'videos_aluno' : 'videos')
+    .select(aluno ? 'bunny_video_id, pronto' : 'bunny_video_id, biblioteca, pronto')
+    .eq('id', id)
+    .maybeSingle()
+  if (!data) return null
+  const biblioteca = aluno ? 'feedback' : data.biblioteca
+  if (!ehBiblioteca(biblioteca)) return null
+  return { bunny_video_id: data.bunny_video_id, biblioteca, pronto: data.pronto }
+}
+
+// ---- _shared/operacoes.ts ----
+// Operações sobre vídeos no Bunny e no banco, usadas pelas funções `videos` e
+// `bunny-webhook`. Recebem o cliente de serviço e o Bunny prontos (testáveis).
+
+type Bunny = Pick<ReturnType<typeof criarBunny>, 'obterVideo' | 'apagarVideo'>
+type Tabela = 'videos' | 'videos_aluno'
+// O cliente de serviço do Supabase (só o que usamos; o módulo não importa o supabase-js).
+// deno-lint-ignore no-explicit-any
+type ClienteServico = { from: (tabela: string) => any }
+
+// 1º o Bunny (tolera "já não existe"); só depois a linha.
+async function removerVideo(admin: ClienteServico, bunny: Bunny, tabela: Tabela, id: string, bunnyId: string) {
+  await bunny.apagarVideo(bunnyId)
+  const { error } = await admin.from(tabela).delete().eq('id', id)
+  return !error
+}
+
+type ResultadoSincronia =
+  | { apagado: true; motivo: 'grande_demais' | 'longo_demais' | 'falha' }
+  | { pronto: boolean; duracao_segundos: number | null }
+  | { erro: true }
+
+// Pergunta o estado ao Bunny: apaga (se passou do limite ou falhou) ou grava pronto/duração.
+async function sincronizarStatus(
+  admin: ClienteServico,
+  bunny: Bunny,
+  tabela: Tabela,
+  id: string,
+  bunnyId: string,
+  limites?: { maxBytes: number; maxSegundos?: number },
+): Promise<ResultadoSincronia> {
+  const avaliacao = avaliarStatus(await bunny.obterVideo(bunnyId), limites)
+  if (avaliacao.apagar) {
+    if (!(await removerVideo(admin, bunny, tabela, id, bunnyId))) return { erro: true }
+    return { apagado: true, motivo: avaliacao.motivo }
+  }
+  const { error } = await admin
+    .from(tabela)
+    .update({ pronto: avaliacao.pronto, duracao_segundos: avaliacao.duracao })
+    .eq('id', id)
+  if (error) return { erro: true }
+  return { pronto: avaliacao.pronto, duracao_segundos: avaliacao.duracao }
+}
+
+// Varredura oportunista (só em chamadas autenticadas da função `videos`): vídeo de
+// aluno sem estar pronto há mais de 2 h. NUNCA apaga sem perguntar ao Bunny: se ele
+// diz que está pronto, só marca pronto (ou apaga se passou dos limites); se continua
+// em processamento, é envio abandonado e apaga. Falha na consulta: não apaga.
+// O envio continua contando no limite semanal (envios_aluno). No máximo 5 por vez.
+async function varrerPendentes(admin: ClienteServico, bunny: Bunny, agora: Date): Promise<number> {
+  const { data } = await admin
+    .from('videos_aluno')
+    .select('id, bunny_video_id')
+    .eq('pronto', false)
+    .lt('criado_em', corteVarredura(agora))
+    .limit(MAX_VARREDURA)
+  let apagados = 0
+  for (const v of (data ?? []) as { id: string; bunny_video_id: string }[]) {
+    try {
+      const r = await sincronizarStatus(admin, bunny, 'videos_aluno', v.id, v.bunny_video_id, LIMITE_ALUNO)
+      if ('apagado' in r) apagados++
+      else if ('pronto' in r && !r.pronto && (await removerVideo(admin, bunny, 'videos_aluno', v.id, v.bunny_video_id))) {
+        apagados++
+      }
+    } catch {
+      // Bunny fora do ar: não apaga nada; tenta de novo na próxima chamada.
+    }
+  }
+  return apagados
+}
+
+// Aviso do Bunny: o corpo só diz QUAL vídeo olhar. Acha a linha, pergunta o
+// estado real ao Bunny e aplica as regras (limites do aluno ou do professor).
+async function processarAviso(
+  corpo: unknown,
+  admin: ClienteServico,
+  abrir: (biblioteca: Biblioteca) => Bunny | null,
+): Promise<void> {
+  const aviso = lerAvisoBunny(corpo)
+  if (aviso) {
+    const tabela: Tabela = aviso.biblioteca === 'feedback' ? 'videos_aluno' : 'videos'
+    const { data: linha } = await admin.from(tabela).select('id').eq('bunny_video_id', aviso.guid).maybeSingle()
+    const bunny = abrir(aviso.biblioteca)
+    if (linha && bunny) {
+      await sincronizarStatus(admin, bunny, tabela, linha.id, aviso.guid, tabela === 'videos_aluno' ? LIMITE_ALUNO : undefined)
+    }
+  }
+}
+
+// Comparação do segredo da URL (?k=) sem revelar, pelo tempo, onde diferem:
+// compara os SHA-256 byte a byte, sempre até o fim. Sem segredo, nunca confere.
+async function segredoConfere(recebido: string | null, esperado: string | undefined): Promise<boolean> {
+  if (!recebido || !esperado) return false
+  const a = await sha256Hex(recebido)
+  const b = await sha256Hex(esperado)
+  let diferenca = 0
+  for (let i = 0; i < a.length; i++) diferenca |= a.charCodeAt(i) ^ b.charCodeAt(i)
+  return diferenca === 0
+}
+
+// Entrada do webhook: sem o segredo certo na URL não faz NADA (não lê o corpo,
+// não abre banco nem Bunny). Com ele, trata o corpo só como aviso.
+async function processarWebhook(opcoes: {
+  k: string | null
+  esperado: string | undefined
+  lerCorpo: () => Promise<unknown>
+  criarAdmin: () => ClienteServico | null
+  abrir: (biblioteca: Biblioteca) => Bunny | null
+}): Promise<void> {
+  if (!(await segredoConfere(opcoes.k, opcoes.esperado))) return
+  const admin = opcoes.criarAdmin()
+  if (!admin) return
+  await processarAviso(await opcoes.lerCorpo(), admin, opcoes.abrir)
+}
+
 // ---- videos/index.ts ----
-// Edge Function videos (issues 09 a 11): vídeos do professor no Bunny Stream.
-// Ações: criar_upload, atualizar_status, apagar (professor ativo) e assistir
-// (professor ou aluno ativo). As chaves do Bunny só existem aqui, nos secrets
-// da função: o navegador recebe apenas assinaturas e links que expiram.
+// Edge Function videos (issues 09 a 12): vídeos no Bunny Stream.
+// Professor ativo: criar_upload, atualizar_status, apagar. Professor ou aluno
+// ativo: assistir (biblioteca de aulas) e assistir_aluno (vídeo do aluno; o RLS
+// decide quem vê). Aluno ativo, com imagem autorizada: aluno_criar_upload,
+// aluno_atualizar_status, aluno_apagar e aluno_revogar_imagem (só os próprios vídeos).
+// Toda chamada apaga envios de aluno abandonados (mais de 2 h sem ficar prontos).
+// As chaves do Bunny só existem aqui, nos secrets da função: o navegador
+// recebe apenas assinaturas e links que expiram.
 
 // A autorização é pelo token (não por cookie), então aceitar qualquer origem é seguro.
 const CORS = {
@@ -183,6 +387,40 @@ function responder(corpo: unknown, status = 200): Response {
 
 const agora = () => Math.floor(Date.now() / 1000)
 
+// Chave da API da biblioteca (null = secret não configurado).
+function abrirBunny(nome: Biblioteca) {
+  const lib = BIBLIOTECAS[nome]
+  const chaveApi = Deno.env.get(lib.segredoChave)
+  return chaveApi ? { lib, chaveApi, bunny: criarBunny(fetch, lib.id, chaveApi) } : null
+}
+
+// Resposta de criar upload (professor e aluno): só a assinatura vai ao navegador.
+async function respostaUpload(
+  lib: (typeof BIBLIOTECAS)[Biblioteca],
+  chaveApi: string,
+  bunnyId: string,
+  id: string,
+  prazo: number,
+  extra: Record<string, unknown> = {},
+) {
+  const expira = agora() + prazo
+  return responder({
+    id,
+    bunny_video_id: bunnyId,
+    library_id: lib.id,
+    expira_em: expira,
+    assinatura: await assinaturaUpload(lib.id, chaveApi, expira, bunnyId),
+    ...extra,
+  })
+}
+
+// Resposta HTTP do resultado de sincronizarStatus.
+const respostaStatus = (r: ResultadoSincronia) =>
+  'erro' in r ? responder({ erro: 'Não foi possível atualizar.' }, 500) : responder(r)
+
+// Ações em que o aluno envia e gerencia os próprios vídeos.
+const ACOES_ALUNO = ['aluno_criar_upload', 'aluno_atualizar_status', 'aluno_apagar', 'aluno_revogar_imagem']
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS })
   if (req.method !== 'POST') return responder({ erro: 'Método não permitido.' }, 405)
@@ -198,18 +436,27 @@ Deno.serve(async (req) => {
   const cliente = createClient(url, anon, { global: { headers: { Authorization: autorizacao } } })
   const { data: dadosUsuario, error: erroUsuario } = await cliente.auth.getUser()
   if (erroUsuario || !dadosUsuario.user) return responder({ erro: 'Faça login.' }, 401)
+  const usuarioId = dadosUsuario.user.id
 
   // 2. Perfil pelo cliente de serviço (ignora o RLS: usar com cuidado).
-  const admin = createClient(url, servico, {
+  const admin: SupabaseClient = createClient(url, servico, {
     auth: { persistSession: false, autoRefreshToken: false },
   })
   const { data: quem } = await admin
     .from('perfis')
-    .select('papel, ativo')
-    .eq('id', dadosUsuario.user.id)
+    .select('papel, ativo, imagem_versao')
+    .eq('id', usuarioId)
     .maybeSingle()
   if (!quem || !quem.ativo) return responder({ erro: 'Acesso negado.' }, 403)
   const ehProfessor = quem.papel === 'professor'
+
+  // Varredura oportunista: apaga envios de aluno abandonados (mais de 2 h sem ficar prontos).
+  try {
+    const feedback = abrirBunny('feedback')
+    if (feedback) await varrerPendentes(admin, feedback.bunny, new Date())
+  } catch {
+    // A varredura nunca atrapalha o pedido.
+  }
 
   // 3. Pedido.
   let corpo: unknown
@@ -222,35 +469,110 @@ Deno.serve(async (req) => {
   if (!lido.ok) return responder({ erro: lido.erro }, 400)
   const pedido = lido.pedido
 
-  // Só o professor gerencia. Aluno só assiste (e o RLS decide o que ele vê).
-  if (pedido.acao !== 'assistir' && !ehProfessor) return responder({ erro: 'Acesso negado.' }, 403)
+  if (ACOES_ALUNO.includes(pedido.acao)) {
+    // Aluno ativo de verdade (aceite de privacidade e sem troca de senha pendente):
+    // quem decide é a mesma função do RLS, chamada com o token do usuário.
+    const { data: alunoAtivo } = await cliente.rpc('e_aluno_ativo')
+    if (alunoAtivo !== true) return responder({ erro: 'Acesso negado.' }, 403)
+  } else if (pedido.acao !== 'assistir' && pedido.acao !== 'assistir_aluno' && !ehProfessor) {
+    // Só o professor gerencia os vídeos de aula. Quem assiste é decidido pelo RLS.
+    return responder({ erro: 'Acesso negado.' }, 403)
+  }
 
   try {
-    if (pedido.acao === 'assistir') {
-      // Lê com o cliente DO USUÁRIO: o RLS decide se ele pode ver este vídeo
-      // (aluno só vê publicado, com aceite de privacidade e sem troca pendente).
-      const { data: video } = await cliente
-        .from('videos')
-        .select('bunny_video_id, biblioteca, pronto')
-        .eq('id', pedido.id)
-        .maybeSingle()
-      if (!video || !ehBiblioteca(video.biblioteca)) {
-        return responder({ erro: 'Vídeo não encontrado.' }, 404)
-      }
+    if (pedido.acao === 'assistir' || pedido.acao === 'assistir_aluno') {
+      // Lê com o cliente DO USUÁRIO (nunca o admin): o RLS decide se ele pode ver este
+      // vídeo (aluno de aula só vê publicado; vídeo de aluno só o dono e o professor).
+      const video = await lerParaAssistir(cliente, pedido.acao, pedido.id)
+      if (!video) return responder({ erro: 'Vídeo não encontrado.' }, 404)
       if (!video.pronto) return responder({ erro: 'O vídeo ainda está sendo processado.' }, 409)
-      const lib = BIBLIOTECAS[video.biblioteca]
+      const biblioteca = video.biblioteca
+      const lib = BIBLIOTECAS[biblioteca]
       const chaveToken = Deno.env.get(lib.segredoToken)
       if (!chaveToken) return responder({ erro: 'Servidor mal configurado.' }, 500)
       const link = await urlAssistir(lib.id, video.bunny_video_id, chaveToken, agora() + PRAZO_LINK)
       return responder({ url: link })
     }
 
+    if (pedido.acao === 'aluno_revogar_imagem') {
+      // Apaga TODOS os vídeos do aluno (Bunny e banco), tira a autorização e confere
+      // de novo (um envio em andamento não pode escapar). Falhou: não retira.
+      const api = abrirBunny('feedback')
+      if (!api) return responder({ erro: 'Servidor mal configurado.' }, 500)
+      const apagarTodos = async () => {
+        const { data } = await admin.from('videos_aluno').select('id, bunny_video_id').eq('aluno_id', usuarioId)
+        for (const v of data ?? []) {
+          if (!(await removerVideo(admin, api.bunny, 'videos_aluno', v.id, v.bunny_video_id))) return false
+        }
+        return true
+      }
+      if (!(await apagarTodos())) return responder({ erro: 'Não foi possível apagar os vídeos.' }, 500)
+      const { error } = await cliente.rpc('revogar_imagem')
+      if (error) return responder({ erro: 'Não foi possível retirar a autorização.' }, 500)
+      if (!(await apagarTodos())) return responder({ erro: 'Não foi possível apagar os vídeos.' }, 500)
+      return responder({ ok: true })
+    }
+
+    if (pedido.acao === 'aluno_criar_upload') {
+      // Sem autorização de imagem na versão atual, não envia.
+      const { data: versaoAtual } = await admin.rpc('versao_imagem_atual')
+      if (!versaoAtual || quem.imagem_versao !== versaoAtual) {
+        return responder({ erro: 'Autorize o uso da sua imagem antes de enviar.' }, 403)
+      }
+      // Confere e registra o envio de uma vez (trava por aluno). O registro não é
+      // desfeito ao apagar o vídeo: apagar não devolve a vaga.
+      const { data: envio, error: erroEnvio } = await admin.rpc('registrar_envio_aluno', { aluno: usuarioId })
+      if (erroEnvio) {
+        if (erroEnvio.message?.includes('limite_semanal')) {
+          return responder({ erro: 'Você já enviou 6 vídeos esta semana.' }, 429)
+        }
+        return responder({ erro: 'Erro inesperado.' }, 500)
+      }
+      // Se o Bunny ou o insert falharem daqui em diante, o envio não existiu: devolve a vaga.
+      const envioId = (envio as { envio_id?: string }[] | null)?.[0]?.envio_id
+      const devolverVaga = async () => {
+        if (!envioId) return
+        try {
+          await admin.rpc('desfazer_envio_aluno', { envio: envioId })
+        } catch {
+          // Sem a devolução o aluno perde uma vaga da semana; melhor que falhar duas vezes.
+        }
+      }
+      const api = abrirBunny('feedback')
+      if (!api) {
+        await devolverVaga()
+        return responder({ erro: 'Servidor mal configurado.' }, 500)
+      }
+      const titulo = tituloAluno(usuarioId, new Date())
+      let bunnyId: string
+      let linha: { id: string } | null
+      try {
+        bunnyId = await api.bunny.criarVideo(titulo)
+        const r = await admin
+          .from('videos_aluno')
+          .insert({ aluno_id: usuarioId, bunny_video_id: bunnyId, observacao: pedido.observacao })
+          .select('id')
+          .single()
+        linha = r.error ? null : r.data
+        if (!linha) {
+          // Não deixa vídeo órfão no Bunny.
+          await api.bunny.apagarVideo(bunnyId).catch(() => {})
+        }
+      } catch (e) {
+        await devolverVaga()
+        throw e
+      }
+      if (!linha) {
+        await devolverVaga()
+        return responder({ erro: 'Não foi possível criar o vídeo.' }, 500)
+      }
+      return respostaUpload(api.lib, api.chaveApi, bunnyId, linha.id, PRAZO_UPLOAD_ALUNO, { titulo })
+    }
+
     if (pedido.acao === 'criar_upload') {
-      const lib = BIBLIOTECAS.aulas
-      const chaveApi = Deno.env.get(lib.segredoChave)
-      if (!chaveApi) return responder({ erro: 'Servidor mal configurado.' }, 500)
-      const bunny = criarBunny(fetch, lib.id, chaveApi)
-      const bunnyId = await bunny.criarVideo(pedido.titulo)
+      const api = abrirBunny('aulas')
+      if (!api) return responder({ erro: 'Servidor mal configurado.' }, 500)
+      const bunnyId = await api.bunny.criarVideo(pedido.titulo)
       const { data: linha, error } = await admin
         .from('videos')
         .insert({
@@ -263,22 +585,33 @@ Deno.serve(async (req) => {
         .select('id')
         .single()
       if (error || !linha) {
-        // Não deixa vídeo órfão no Bunny.
-        await bunny.apagarVideo(bunnyId).catch(() => {})
+        await api.bunny.apagarVideo(bunnyId).catch(() => {})
         return responder({ erro: 'Não foi possível criar o vídeo.' }, 500)
       }
-      const expira = agora() + PRAZO_UPLOAD
-      return responder({
-        id: linha.id,
-        bunny_video_id: bunnyId,
-        library_id: lib.id,
-        expira_em: expira,
-        // Só o resumo vai ao navegador; a chave da API nunca sai daqui.
-        assinatura: await assinaturaUpload(lib.id, chaveApi, expira, bunnyId),
-      })
+      return respostaUpload(api.lib, api.chaveApi, bunnyId, linha.id, PRAZO_UPLOAD)
     }
 
-    // atualizar_status e apagar: partem da linha (via serviço; o professor já foi conferido).
+    // Demais ações partem da linha (via serviço; o papel já foi conferido).
+    if (pedido.acao === 'aluno_atualizar_status' || pedido.acao === 'aluno_apagar') {
+      // Só o dono mexe no vídeo do aluno.
+      const { data: video } = await admin
+        .from('videos_aluno')
+        .select('bunny_video_id')
+        .eq('id', pedido.id)
+        .eq('aluno_id', usuarioId)
+        .maybeSingle()
+      if (!video) return responder({ erro: 'Vídeo não encontrado.' }, 404)
+      const api = abrirBunny('feedback')
+      if (!api) return responder({ erro: 'Servidor mal configurado.' }, 500)
+      if (pedido.acao === 'aluno_apagar') {
+        if (!(await removerVideo(admin, api.bunny, 'videos_aluno', pedido.id, video.bunny_video_id))) {
+          return responder({ erro: 'Não foi possível apagar o vídeo.' }, 500)
+        }
+        return responder({ ok: true })
+      }
+      return respostaStatus(await sincronizarStatus(admin, api.bunny, 'videos_aluno', pedido.id, video.bunny_video_id, LIMITE_ALUNO))
+    }
+
     const { data: video } = await admin
       .from('videos')
       .select('bunny_video_id, biblioteca')
@@ -287,34 +620,16 @@ Deno.serve(async (req) => {
     if (!video || !ehBiblioteca(video.biblioteca)) {
       return responder({ erro: 'Vídeo não encontrado.' }, 404)
     }
-    const lib = BIBLIOTECAS[video.biblioteca]
-    const chaveApi = Deno.env.get(lib.segredoChave)
-    if (!chaveApi) return responder({ erro: 'Servidor mal configurado.' }, 500)
-    const bunny = criarBunny(fetch, lib.id, chaveApi)
+    const api = abrirBunny(video.biblioteca)
+    if (!api) return responder({ erro: 'Servidor mal configurado.' }, 500)
 
     if (pedido.acao === 'apagar') {
-      // 1º o Bunny (tolera "já não existe"); só depois a linha.
-      await bunny.apagarVideo(video.bunny_video_id)
-      const { error } = await admin.from('videos').delete().eq('id', pedido.id)
-      if (error) return responder({ erro: 'Não foi possível apagar o vídeo.' }, 500)
+      if (!(await removerVideo(admin, api.bunny, 'videos', pedido.id, video.bunny_video_id))) {
+        return responder({ erro: 'Não foi possível apagar o vídeo.' }, 500)
+      }
       return responder({ ok: true })
     }
-
-    // atualizar_status
-    const avaliacao = avaliarStatus(await bunny.obterVideo(video.bunny_video_id))
-    if (avaliacao.apagar) {
-      // Grande demais ou falhou: não fica ocupando espaço no Bunny nem na lista.
-      await bunny.apagarVideo(video.bunny_video_id)
-      const { error } = await admin.from('videos').delete().eq('id', pedido.id)
-      if (error) return responder({ erro: 'Não foi possível atualizar.' }, 500)
-      return responder({ apagado: true, motivo: avaliacao.motivo })
-    }
-    const { error } = await admin
-      .from('videos')
-      .update({ pronto: avaliacao.pronto, duracao_segundos: avaliacao.duracao })
-      .eq('id', pedido.id)
-    if (error) return responder({ erro: 'Não foi possível atualizar.' }, 500)
-    return responder({ pronto: avaliacao.pronto, duracao_segundos: avaliacao.duracao })
+    return respostaStatus(await sincronizarStatus(admin, api.bunny, 'videos', pedido.id, video.bunny_video_id))
   } catch {
     // Sem detalhes na resposta: erros do Bunny e internos não vazam.
     return responder({ erro: 'Erro inesperado.' }, 500)

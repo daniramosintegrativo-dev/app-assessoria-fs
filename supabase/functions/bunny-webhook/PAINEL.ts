@@ -1,0 +1,401 @@
+// ARQUIVO GERADO por `npm run build:function`. Não edite: mude os arquivos
+// em supabase/functions/ e gere de novo. Cole tudo no editor do painel.
+import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2.117.3'
+
+// ---- _shared/bunny.ts ----
+// Chamadas HTTP à API do Bunny Stream, com fetch injetável (testável sem rede).
+// Erros não carregam detalhes do Bunny: quem chama devolve mensagem genérica.
+const API = 'https://video.bunnycdn.com'
+
+type FetchFn = (url: string, init?: RequestInit) => Promise<Response>
+
+function criarBunny(fetchFn: FetchFn, biblioteca: string, chaveApi: string) {
+  const chamar = async (caminho: string, metodo: string, corpo?: unknown) => {
+    const resposta = await fetchFn(`${API}/library/${biblioteca}/videos${caminho}`, {
+      method: metodo,
+      headers: {
+        AccessKey: chaveApi,
+        accept: 'application/json',
+        ...(corpo === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      body: corpo === undefined ? undefined : JSON.stringify(corpo),
+      // Sem resposta em 10 s, desiste (a função não fica presa).
+      signal: AbortSignal.timeout(10000),
+    })
+    return resposta
+  }
+
+  return {
+    // Cria o "espaço" do vídeo; o arquivo é enviado depois, direto do celular.
+    async criarVideo(titulo: string): Promise<string> {
+      const r = await chamar('', 'POST', { title: titulo })
+      if (!r.ok) throw new Error('bunny')
+      const { guid } = (await r.json()) as { guid?: unknown }
+      if (typeof guid !== 'string') throw new Error('bunny')
+      return guid
+    },
+
+    async obterVideo(id: string): Promise<{ status: unknown; length: unknown; storageSize: unknown }> {
+      const r = await chamar(`/${id}`, 'GET')
+      if (!r.ok) throw new Error('bunny')
+      const { status, length, storageSize } = (await r.json()) as {
+        status?: unknown
+        length?: unknown
+        storageSize?: unknown
+      }
+      return { status, length, storageSize }
+    },
+
+    // 404 = já não existe no Bunny: serve ao objetivo de apagar.
+    async apagarVideo(id: string): Promise<void> {
+      const r = await chamar(`/${id}`, 'DELETE')
+      if (!r.ok && r.status !== 404) throw new Error('bunny')
+    },
+  }
+}
+
+// ---- _shared/videos.ts ----
+// Lógica pura da Edge Function videos. Sem dependências de Deno:
+// também é testada com vitest.
+
+// IDs de biblioteca não são segredo. As chaves ficam nos secrets do Supabase
+// (só o NOME do secret aparece aqui). A biblioteca de feedback (821403) guarda
+// os vídeos do aluno (issue 12) e, depois, as respostas do professor (issue 13).
+const BIBLIOTECAS = {
+  aulas: { id: '821401', segredoChave: 'BUNNY_AULAS_API_KEY', segredoToken: 'BUNNY_AULAS_TOKEN_KEY' },
+  feedback: { id: '821403', segredoChave: 'BUNNY_FEEDBACK_API_KEY', segredoToken: 'BUNNY_FEEDBACK_TOKEN_KEY' },
+} as const
+
+type Biblioteca = keyof typeof BIBLIOTECAS
+
+// Só chaves próprias (evita 'constructor', '__proto__' etc. vindos do banco).
+const ehBiblioteca = (valor: unknown): valor is Biblioteca =>
+  typeof valor === 'string' && Object.hasOwn(BIBLIOTECAS, valor)
+
+// Prazos (segundos): assinatura de upload e link do player.
+const PRAZO_UPLOAD = 3 * 60 * 60
+// O aluno tem 1 h (vídeo de até 1 minuto); sobra tempo mesmo em rede fraca.
+const PRAZO_UPLOAD_ALUNO = 60 * 60
+const PRAZO_LINK = 2 * 60 * 60
+
+// Maior arquivo aceito (o mesmo limite vale na tela do professor).
+const LIMITE_BYTES = 4 * 1024 ** 3
+
+// Vídeo do aluno (issue 12, D19): até 6 por semana, 200 MB e 1 minuto
+// (65 s no servidor: folga para a duração que o Bunny mede).
+const LIMITE_SEMANAL = 6
+const LIMITE_ALUNO = { maxBytes: 200 * 1024 ** 2, maxSegundos: 65 }
+
+// Vídeo de aluno que não ficou pronto em 2 h é apagado (envio abandonado).
+const PRAZO_VARREDURA = 2 * 60 * 60
+const MAX_VARREDURA = 5
+const corteVarredura = (agora: Date): string =>
+  new Date(agora.getTime() - PRAZO_VARREDURA * 1000).toISOString()
+
+type Avaliacao =
+  | { apagar: false; pronto: boolean; duracao: number | null }
+  | { apagar: true; motivo: 'grande_demais' | 'longo_demais' | 'falha' }
+
+// Decide o que fazer com o vídeo a partir do que o Bunny informa.
+// Status do Bunny: 5 = erro de processamento, 6 = falha no envio.
+// Sem limites informados vale o do professor (4 GB, qualquer duração).
+function avaliarStatus(
+  info: { status: unknown; length: unknown; storageSize: unknown },
+  limites: { maxBytes: number; maxSegundos?: number } = { maxBytes: LIMITE_BYTES },
+): Avaliacao {
+  if (typeof info.storageSize === 'number' && info.storageSize > limites.maxBytes) {
+    return { apagar: true, motivo: 'grande_demais' }
+  }
+  if (info.status === 5 || info.status === 6) return { apagar: true, motivo: 'falha' }
+  if (
+    limites.maxSegundos !== undefined &&
+    typeof info.length === 'number' &&
+    info.length > limites.maxSegundos + 0.5 // arredonda como a duração gravada
+  ) {
+    return { apagar: true, motivo: 'longo_demais' }
+  }
+  const duracao = typeof info.length === 'number' && info.length >= 0 ? Math.round(info.length) : null
+  return { apagar: false, pronto: statusPronto(info.status), duracao }
+}
+
+const PRATELEIRAS = ['treino', 'consciencia'] as const
+type Prateleira = (typeof PRATELEIRAS)[number]
+
+async function sha256Hex(texto: string): Promise<string> {
+  const resumo = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(texto))
+  return [...new Uint8Array(resumo)].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+// Assinatura do upload TUS do Bunny: o navegador recebe só este resumo,
+// nunca a chave da API.
+const assinaturaUpload = (biblioteca: string, chaveApi: string, expira: number, videoId: string) =>
+  sha256Hex(`${biblioteca}${chaveApi}${expira}${videoId}`)
+
+// Endereço do player embutido, com token de visualização que expira.
+async function urlAssistir(
+  biblioteca: string,
+  videoId: string,
+  chaveToken: string,
+  expira: number,
+): Promise<string> {
+  const token = await sha256Hex(`${chaveToken}${videoId}${expira}`)
+  return `https://iframe.mediadelivery.net/embed/${biblioteca}/${videoId}?token=${token}&expires=${expira}`
+}
+
+// Título do vídeo do aluno no Bunny: só o começo do id e a data (de São Paulo),
+// sem nome nem e-mail (o Bunny não precisa de dados pessoais).
+function tituloAluno(alunoId: string, agora: Date): string {
+  const data = agora.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
+  return `aluno-${alunoId.slice(0, 8)}-${data}`
+}
+
+// Status do Bunny: 4 = finalizado (pronto para assistir).
+const statusPronto = (status: unknown): boolean => status === 4
+
+const FORMATO_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+type Pedido =
+  | { acao: 'criar_upload'; titulo: string; descricao: string; prateleira: Prateleira }
+  | { acao: 'aluno_criar_upload'; observacao: string }
+  | { acao: 'aluno_revogar_imagem' }
+  | {
+      acao: 'atualizar_status' | 'apagar' | 'assistir' | 'aluno_atualizar_status' | 'aluno_apagar' | 'assistir_aluno'
+      id: string
+    }
+
+type ResultadoPedido = { ok: true; pedido: Pedido } | { ok: false; erro: string }
+
+function lerPedido(corpo: unknown): ResultadoPedido {
+  if (typeof corpo !== 'object' || corpo === null || Array.isArray(corpo)) {
+    return { ok: false, erro: 'Pedido inválido.' }
+  }
+  const c = corpo as Record<string, unknown>
+  switch (c.acao) {
+    case 'criar_upload': {
+      const titulo = typeof c.titulo === 'string' ? c.titulo.trim() : ''
+      if (titulo.length < 1 || titulo.length > 120) {
+        return { ok: false, erro: 'Informe o título (até 120 caracteres).' }
+      }
+      const descricao = c.descricao === undefined ? '' : c.descricao
+      if (typeof descricao !== 'string' || descricao.length > 2000) {
+        return { ok: false, erro: 'A descrição pode ter até 2000 caracteres.' }
+      }
+      if (!PRATELEIRAS.includes(c.prateleira as Prateleira)) {
+        return { ok: false, erro: 'Escolha a prateleira.' }
+      }
+      return { ok: true, pedido: { acao: 'criar_upload', titulo, descricao, prateleira: c.prateleira as Prateleira } }
+    }
+    case 'aluno_criar_upload': {
+      const observacao = c.observacao === undefined ? '' : c.observacao
+      if (typeof observacao !== 'string' || observacao.trim().length > 500) {
+        return { ok: false, erro: 'A observação pode ter até 500 caracteres.' }
+      }
+      return { ok: true, pedido: { acao: 'aluno_criar_upload', observacao: observacao.trim() } }
+    }
+    case 'aluno_revogar_imagem':
+      return { ok: true, pedido: { acao: 'aluno_revogar_imagem' } }
+    case 'atualizar_status':
+    case 'apagar':
+    case 'assistir':
+    case 'aluno_atualizar_status':
+    case 'aluno_apagar':
+    case 'assistir_aluno':
+      if (typeof c.id !== 'string' || !FORMATO_UUID.test(c.id)) {
+        return { ok: false, erro: 'Vídeo inválido.' }
+      }
+      return { ok: true, pedido: { acao: c.acao, id: c.id } }
+    default:
+      return { ok: false, erro: 'Ação desconhecida.' }
+  }
+}
+
+// Aviso do webhook do Bunny: {VideoLibraryId, VideoGuid, Status}. O corpo é só um
+// AVISO (qualquer um pode mandar): daqui sai apenas qual vídeo olhar; o estado
+// real vem da API do Bunny. null = formato inválido ou biblioteca desconhecida.
+function lerAvisoBunny(corpo: unknown): { biblioteca: Biblioteca; guid: string } | null {
+  if (typeof corpo !== 'object' || corpo === null || Array.isArray(corpo)) return null
+  const c = corpo as Record<string, unknown>
+  if (typeof c.VideoGuid !== 'string' || !FORMATO_UUID.test(c.VideoGuid)) return null
+  if (typeof c.Status !== 'number') return null
+  if (typeof c.VideoLibraryId !== 'number' && typeof c.VideoLibraryId !== 'string') return null
+  const id = String(c.VideoLibraryId)
+  const biblioteca = (Object.keys(BIBLIOTECAS) as Biblioteca[]).find((nome) => BIBLIOTECAS[nome].id === id)
+  return biblioteca ? { biblioteca, guid: c.VideoGuid } : null
+}
+
+// Leitura para assistir: SEMPRE pelo leitor recebido, que o handler faz ser o
+// cliente DO USUÁRIO (o RLS decide quem vê). Nunca passe o cliente de serviço.
+// deno-lint-ignore no-explicit-any
+type LeitorVideos = { from: (tabela: string) => any }
+
+async function lerParaAssistir(
+  leitor: LeitorVideos,
+  acao: 'assistir' | 'assistir_aluno',
+  id: string,
+): Promise<{ bunny_video_id: string; biblioteca: Biblioteca; pronto: boolean } | null> {
+  const aluno = acao === 'assistir_aluno'
+  const { data } = await leitor
+    .from(aluno ? 'videos_aluno' : 'videos')
+    .select(aluno ? 'bunny_video_id, pronto' : 'bunny_video_id, biblioteca, pronto')
+    .eq('id', id)
+    .maybeSingle()
+  if (!data) return null
+  const biblioteca = aluno ? 'feedback' : data.biblioteca
+  if (!ehBiblioteca(biblioteca)) return null
+  return { bunny_video_id: data.bunny_video_id, biblioteca, pronto: data.pronto }
+}
+
+// ---- _shared/operacoes.ts ----
+// Operações sobre vídeos no Bunny e no banco, usadas pelas funções `videos` e
+// `bunny-webhook`. Recebem o cliente de serviço e o Bunny prontos (testáveis).
+
+type Bunny = Pick<ReturnType<typeof criarBunny>, 'obterVideo' | 'apagarVideo'>
+type Tabela = 'videos' | 'videos_aluno'
+// O cliente de serviço do Supabase (só o que usamos; o módulo não importa o supabase-js).
+// deno-lint-ignore no-explicit-any
+type ClienteServico = { from: (tabela: string) => any }
+
+// 1º o Bunny (tolera "já não existe"); só depois a linha.
+async function removerVideo(admin: ClienteServico, bunny: Bunny, tabela: Tabela, id: string, bunnyId: string) {
+  await bunny.apagarVideo(bunnyId)
+  const { error } = await admin.from(tabela).delete().eq('id', id)
+  return !error
+}
+
+type ResultadoSincronia =
+  | { apagado: true; motivo: 'grande_demais' | 'longo_demais' | 'falha' }
+  | { pronto: boolean; duracao_segundos: number | null }
+  | { erro: true }
+
+// Pergunta o estado ao Bunny: apaga (se passou do limite ou falhou) ou grava pronto/duração.
+async function sincronizarStatus(
+  admin: ClienteServico,
+  bunny: Bunny,
+  tabela: Tabela,
+  id: string,
+  bunnyId: string,
+  limites?: { maxBytes: number; maxSegundos?: number },
+): Promise<ResultadoSincronia> {
+  const avaliacao = avaliarStatus(await bunny.obterVideo(bunnyId), limites)
+  if (avaliacao.apagar) {
+    if (!(await removerVideo(admin, bunny, tabela, id, bunnyId))) return { erro: true }
+    return { apagado: true, motivo: avaliacao.motivo }
+  }
+  const { error } = await admin
+    .from(tabela)
+    .update({ pronto: avaliacao.pronto, duracao_segundos: avaliacao.duracao })
+    .eq('id', id)
+  if (error) return { erro: true }
+  return { pronto: avaliacao.pronto, duracao_segundos: avaliacao.duracao }
+}
+
+// Varredura oportunista (só em chamadas autenticadas da função `videos`): vídeo de
+// aluno sem estar pronto há mais de 2 h. NUNCA apaga sem perguntar ao Bunny: se ele
+// diz que está pronto, só marca pronto (ou apaga se passou dos limites); se continua
+// em processamento, é envio abandonado e apaga. Falha na consulta: não apaga.
+// O envio continua contando no limite semanal (envios_aluno). No máximo 5 por vez.
+async function varrerPendentes(admin: ClienteServico, bunny: Bunny, agora: Date): Promise<number> {
+  const { data } = await admin
+    .from('videos_aluno')
+    .select('id, bunny_video_id')
+    .eq('pronto', false)
+    .lt('criado_em', corteVarredura(agora))
+    .limit(MAX_VARREDURA)
+  let apagados = 0
+  for (const v of (data ?? []) as { id: string; bunny_video_id: string }[]) {
+    try {
+      const r = await sincronizarStatus(admin, bunny, 'videos_aluno', v.id, v.bunny_video_id, LIMITE_ALUNO)
+      if ('apagado' in r) apagados++
+      else if ('pronto' in r && !r.pronto && (await removerVideo(admin, bunny, 'videos_aluno', v.id, v.bunny_video_id))) {
+        apagados++
+      }
+    } catch {
+      // Bunny fora do ar: não apaga nada; tenta de novo na próxima chamada.
+    }
+  }
+  return apagados
+}
+
+// Aviso do Bunny: o corpo só diz QUAL vídeo olhar. Acha a linha, pergunta o
+// estado real ao Bunny e aplica as regras (limites do aluno ou do professor).
+async function processarAviso(
+  corpo: unknown,
+  admin: ClienteServico,
+  abrir: (biblioteca: Biblioteca) => Bunny | null,
+): Promise<void> {
+  const aviso = lerAvisoBunny(corpo)
+  if (aviso) {
+    const tabela: Tabela = aviso.biblioteca === 'feedback' ? 'videos_aluno' : 'videos'
+    const { data: linha } = await admin.from(tabela).select('id').eq('bunny_video_id', aviso.guid).maybeSingle()
+    const bunny = abrir(aviso.biblioteca)
+    if (linha && bunny) {
+      await sincronizarStatus(admin, bunny, tabela, linha.id, aviso.guid, tabela === 'videos_aluno' ? LIMITE_ALUNO : undefined)
+    }
+  }
+}
+
+// Comparação do segredo da URL (?k=) sem revelar, pelo tempo, onde diferem:
+// compara os SHA-256 byte a byte, sempre até o fim. Sem segredo, nunca confere.
+async function segredoConfere(recebido: string | null, esperado: string | undefined): Promise<boolean> {
+  if (!recebido || !esperado) return false
+  const a = await sha256Hex(recebido)
+  const b = await sha256Hex(esperado)
+  let diferenca = 0
+  for (let i = 0; i < a.length; i++) diferenca |= a.charCodeAt(i) ^ b.charCodeAt(i)
+  return diferenca === 0
+}
+
+// Entrada do webhook: sem o segredo certo na URL não faz NADA (não lê o corpo,
+// não abre banco nem Bunny). Com ele, trata o corpo só como aviso.
+async function processarWebhook(opcoes: {
+  k: string | null
+  esperado: string | undefined
+  lerCorpo: () => Promise<unknown>
+  criarAdmin: () => ClienteServico | null
+  abrir: (biblioteca: Biblioteca) => Bunny | null
+}): Promise<void> {
+  if (!(await segredoConfere(opcoes.k, opcoes.esperado))) return
+  const admin = opcoes.criarAdmin()
+  if (!admin) return
+  await processarAviso(await opcoes.lerCorpo(), admin, opcoes.abrir)
+}
+
+// ---- bunny-webhook/index.ts ----
+// Edge Function bunny-webhook (issue 12): aviso do Bunny quando um vídeo muda de estado.
+// Roda SEM login (verify_jwt desligado: o Bunny não tem token do Supabase). A URL
+// leva um segredo (?k=, comparado com BUNNY_WEBHOOK_SECRET); sem ele nada acontece.
+// Mesmo com ele, o corpo é tratado só como AVISO: dele sai apenas qual vídeo olhar. O estado real
+// vem da API do Bunny e as regras (limites, apagar) são as mesmas da função `videos`.
+// Responde sempre 200, curto e genérico, sem revelar nada.
+
+const ok = () => new Response('ok', { status: 200, headers: { 'Cache-Control': 'no-store' } })
+
+Deno.serve(async (req) => {
+  try {
+    if (req.method === 'POST') {
+      // O segredo vem na URL (?k=): sem ele, ou sem o secret configurado, não faz nada.
+      await processarWebhook({
+        k: new URL(req.url).searchParams.get('k'),
+        esperado: Deno.env.get('BUNNY_WEBHOOK_SECRET'),
+        lerCorpo: () => req.json().catch(() => null),
+        criarAdmin: () => {
+          const url = Deno.env.get('SUPABASE_URL')
+          const servico = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
+          if (!url || !servico) return null
+          const admin: SupabaseClient = createClient(url, servico, {
+            auth: { persistSession: false, autoRefreshToken: false },
+          })
+          return admin
+        },
+        abrir: (nome: Biblioteca) => {
+          const lib = BIBLIOTECAS[nome]
+          const chave = Deno.env.get(lib.segredoChave)
+          return chave ? criarBunny(fetch, lib.id, chave) : null
+        },
+      })
+    }
+  } catch {
+    // Erros ficam só aqui: quem chama nunca vê detalhes.
+  }
+  return ok()
+})

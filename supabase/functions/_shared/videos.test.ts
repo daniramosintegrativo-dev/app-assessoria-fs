@@ -1,15 +1,23 @@
-import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { describe, expect, it, vi } from 'vitest'
 import {
   assinaturaUpload,
   avaliarStatus,
   BIBLIOTECAS,
   ehBiblioteca,
+  corteVarredura,
+  lerAvisoBunny,
+  lerParaAssistir,
+  LIMITE_ALUNO,
   LIMITE_BYTES,
+  LIMITE_SEMANAL,
   lerPedido,
   PRAZO_LINK,
   PRAZO_UPLOAD,
+  PRAZO_UPLOAD_ALUNO,
   sha256Hex,
   statusPronto,
+  tituloAluno,
   urlAssistir,
 } from './videos.ts'
 
@@ -58,6 +66,14 @@ describe('BIBLIOTECAS', () => {
       segredoToken: 'BUNNY_AULAS_TOKEN_KEY',
     })
   })
+
+  it('feedback usa a biblioteca 821403 e os segredos de FEEDBACK', () => {
+    expect(BIBLIOTECAS.feedback).toEqual({
+      id: '821403',
+      segredoChave: 'BUNNY_FEEDBACK_API_KEY',
+      segredoToken: 'BUNNY_FEEDBACK_TOKEN_KEY',
+    })
+  })
 })
 
 describe('lerPedido', () => {
@@ -101,6 +117,32 @@ describe('lerPedido', () => {
     }
   })
 
+  it('aluno_criar_upload normaliza a observação (opcional, até 500)', () => {
+    expect(lerPedido({ acao: 'aluno_criar_upload', observacao: '  agachamento, 3ª série ' })).toEqual({
+      ok: true,
+      pedido: { acao: 'aluno_criar_upload', observacao: 'agachamento, 3ª série' },
+    })
+    expect(lerPedido({ acao: 'aluno_criar_upload' })).toEqual({
+      ok: true,
+      pedido: { acao: 'aluno_criar_upload', observacao: '' },
+    })
+    expect(lerPedido({ acao: 'aluno_criar_upload', observacao: 'x'.repeat(500) }).ok).toBe(true)
+    for (const observacao of ['x'.repeat(501), 5, null]) {
+      expect(lerPedido({ acao: 'aluno_criar_upload', observacao }).ok).toBe(false)
+    }
+  })
+
+  it('ações do aluno que partem de um vídeo exigem UUID', () => {
+    for (const acao of ['aluno_atualizar_status', 'aluno_apagar', 'assistir_aluno']) {
+      expect(lerPedido({ acao, id: ID })).toEqual({ ok: true, pedido: { acao, id: ID } })
+      expect(lerPedido({ acao, id: 'abc' }).ok).toBe(false)
+    }
+  })
+
+  it('aluno_revogar_imagem não precisa de dados', () => {
+    expect(lerPedido({ acao: 'aluno_revogar_imagem' })).toEqual({ ok: true, pedido: { acao: 'aluno_revogar_imagem' } })
+  })
+
   it('recusa corpo que não é objeto e ação desconhecida', () => {
     for (const corpo of [null, 'x', 3, [], { acao: 'hackear' }, {}]) {
       expect(lerPedido(corpo).ok).toBe(false)
@@ -108,7 +150,31 @@ describe('lerPedido', () => {
   })
 })
 
+describe('tituloAluno', () => {
+  it('usa só o começo do id e a data, sem nome nem e-mail', () => {
+    expect(tituloAluno('a1b2c3d4-0000-4000-8000-000000000001', new Date('2026-12-07T15:00:00Z'))).toBe(
+      'aluno-a1b2c3d4-2026-12-07',
+    )
+  })
+
+  it('a data é a de São Paulo (madrugada UTC ainda é o dia anterior)', () => {
+    expect(tituloAluno('a1b2c3d4-0000-4000-8000-000000000001', new Date('2026-12-08T01:00:00Z'))).toBe(
+      'aluno-a1b2c3d4-2026-12-07',
+    )
+  })
+})
+
 describe('prazos e limites', () => {
+  it('a assinatura de upload do aluno vale 1 h; a do professor, 3 h', () => {
+    expect(PRAZO_UPLOAD_ALUNO).toBe(3600)
+    expect(PRAZO_UPLOAD).toBe(3 * 3600)
+  })
+
+  it('aluno: 6 por semana, 65 s e 200 MB', () => {
+    expect(LIMITE_SEMANAL).toBe(6)
+    expect(LIMITE_ALUNO).toEqual({ maxBytes: 200 * 1024 ** 2, maxSegundos: 65 })
+  })
+
   it('upload vale 3 h, link 2 h e o arquivo vai até 4 GB', () => {
     expect(PRAZO_UPLOAD).toBe(3 * 3600)
     expect(PRAZO_LINK).toBe(2 * 3600)
@@ -119,7 +185,8 @@ describe('prazos e limites', () => {
 describe('ehBiblioteca', () => {
   it('só aceita chaves próprias de BIBLIOTECAS', () => {
     expect(ehBiblioteca('aulas')).toBe(true)
-    for (const x of ['feedback', 'constructor', '__proto__', 'toString', 5, null]) {
+    expect(ehBiblioteca('feedback')).toBe(true)
+    for (const x of ['constructor', '__proto__', 'toString', 5, null]) {
       expect(ehBiblioteca(x)).toBe(false)
     }
   })
@@ -149,5 +216,95 @@ describe('avaliarStatus', () => {
     for (const status of [5, 6]) {
       expect(avaliarStatus({ status, length: 0, storageSize: 0 })).toEqual({ apagar: true, motivo: 'falha' })
     }
+  })
+})
+
+describe('avaliarStatus com os limites do aluno', () => {
+  const info = { status: 4, length: 30, storageSize: 1000 }
+
+  it('vídeo curto e leve fica', () => {
+    expect(avaliarStatus(info, LIMITE_ALUNO)).toEqual({ apagar: false, pronto: true, duracao: 30 })
+  })
+
+  it('mais de 65 s manda apagar; 65 s ainda passa', () => {
+    expect(avaliarStatus({ ...info, length: 65.4 }, LIMITE_ALUNO).apagar).toBe(false)
+    expect(avaliarStatus({ ...info, length: 66 }, LIMITE_ALUNO)).toEqual({ apagar: true, motivo: 'longo_demais' })
+  })
+
+  it('mais de 200 MB manda apagar', () => {
+    expect(avaliarStatus({ ...info, storageSize: LIMITE_ALUNO.maxBytes }, LIMITE_ALUNO).apagar).toBe(false)
+    expect(avaliarStatus({ ...info, storageSize: LIMITE_ALUNO.maxBytes + 1 }, LIMITE_ALUNO)).toEqual({
+      apagar: true, motivo: 'grande_demais',
+    })
+  })
+
+  it('falha manda apagar', () => {
+    expect(avaliarStatus({ ...info, status: 5 }, LIMITE_ALUNO)).toEqual({ apagar: true, motivo: 'falha' })
+  })
+
+  it('sem limites (professor) a duração não apaga', () => {
+    expect(avaliarStatus({ ...info, length: 5000 }).apagar).toBe(false)
+  })
+})
+
+describe('lerAvisoBunny (o corpo do webhook é só um aviso)', () => {
+  const aviso = { VideoLibraryId: 821403, VideoGuid: ID, Status: 3 }
+
+  it('aceita o formato do Bunny e acha a biblioteca pelo ID', () => {
+    expect(lerAvisoBunny(aviso)).toEqual({ biblioteca: 'feedback', guid: ID })
+    expect(lerAvisoBunny({ ...aviso, VideoLibraryId: '821401' })).toEqual({ biblioteca: 'aulas', guid: ID })
+  })
+
+  it('recusa corpo malformado, biblioteca desconhecida e guid que não é UUID', () => {
+    for (const corpo of [null, 'x', 3, [], {}, { ...aviso, VideoLibraryId: 999 }, { ...aviso, VideoGuid: 'abc' },
+      { ...aviso, VideoGuid: 5 }, { ...aviso, Status: 'x' }, { VideoLibraryId: 821403, VideoGuid: ID }]) {
+      expect(lerAvisoBunny(corpo)).toBeNull()
+    }
+  })
+})
+
+describe('corteVarredura', () => {
+  it('é 2 h antes de agora, em ISO', () => {
+    expect(corteVarredura(new Date('2026-12-08T12:00:00Z'))).toBe('2026-12-08T10:00:00.000Z')
+  })
+})
+
+describe('lerParaAssistir (sempre pelo leitor recebido)', () => {
+  function leitorFalso(linha: unknown) {
+    const consultas: unknown[][] = []
+    const leitor = {
+      from: vi.fn((tabela: string) => ({
+        select: (colunas: string) => ({
+          eq: (coluna: string, valor: string) => {
+            consultas.push([tabela, colunas, coluna, valor])
+            return { maybeSingle: async () => ({ data: linha }) }
+          },
+        }),
+      })),
+    }
+    return { leitor, consultas }
+  }
+
+  it('assistir lê videos e usa a biblioteca da linha', async () => {
+    const { leitor, consultas } = leitorFalso({ bunny_video_id: ID, biblioteca: 'aulas', pronto: true })
+    expect(await lerParaAssistir(leitor, 'assistir', 'v1')).toEqual({ bunny_video_id: ID, biblioteca: 'aulas', pronto: true })
+    expect(consultas).toEqual([['videos', 'bunny_video_id, biblioteca, pronto', 'id', 'v1']])
+  })
+
+  it('assistir_aluno lê videos_aluno e a biblioteca é a de feedback', async () => {
+    const { leitor, consultas } = leitorFalso({ bunny_video_id: ID, pronto: false })
+    expect(await lerParaAssistir(leitor, 'assistir_aluno', 'v2')).toEqual({ bunny_video_id: ID, biblioteca: 'feedback', pronto: false })
+    expect(consultas).toEqual([['videos_aluno', 'bunny_video_id, pronto', 'id', 'v2']])
+  })
+
+  it('sem linha (o RLS escondeu) ou biblioteca inválida: null', async () => {
+    expect(await lerParaAssistir(leitorFalso(null).leitor, 'assistir', 'v1')).toBeNull()
+    expect(await lerParaAssistir(leitorFalso({ bunny_video_id: ID, biblioteca: 'constructor', pronto: true }).leitor, 'assistir', 'v1')).toBeNull()
+  })
+
+  it('o handler passa o cliente DO USUÁRIO (nunca o admin) para assistir e assistir_aluno', () => {
+    const fonte = readFileSync('supabase/functions/videos/index.ts', 'utf8')
+    expect(fonte).toMatch(/lerParaAssistir\(cliente,/)
+    expect(fonte).not.toMatch(/lerParaAssistir\(admin/)
   })
 })

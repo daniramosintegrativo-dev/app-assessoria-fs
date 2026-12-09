@@ -359,3 +359,15 @@
   text-align: left;
   white-space: normal;
 }
+
+/* Caixa de aviso com borda (autorização de imagem do aluno) */
+.caixa {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 16px;
+  background: var(--cor-superficie);
+  border: var(--borda-fina) solid var(--cor-indigo);
+  border-radius: var(--raio);
+}

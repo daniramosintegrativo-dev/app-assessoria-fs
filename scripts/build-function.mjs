@@ -7,7 +7,8 @@ const pasta = 'supabase/functions'
 // Cada função e os módulos de _shared que ela usa (na ordem de colagem).
 const funcoes = [
   { nome: 'gerenciar-aluno', compartilhados: ['aluno'] },
-  { nome: 'videos', compartilhados: ['bunny', 'videos'] },
+  { nome: 'videos', compartilhados: ['bunny', 'videos', 'operacoes'] },
+  { nome: 'bunny-webhook', compartilhados: ['bunny', 'videos', 'operacoes'] },
 ]
 
 // Tira os imports (inclusive os de várias linhas) e os "export".
@@ -16,7 +17,7 @@ const semExport = (texto) => texto.replace(/^export /gm, '')
 
 for (const { nome, compartilhados } of funcoes) {
   const principal = readFileSync(`${pasta}/${nome}/index.ts`, 'utf8')
-  const importSupabase = principal.match(/^import \{ createClient \}.*$/m)?.[0]
+  const importSupabase = principal.match(/^import \{ createClient[^}]*\}.*$/m)?.[0]
   if (!importSupabase) throw new Error(`import do supabase-js não encontrado em ${nome}`)
 
   const saida = [

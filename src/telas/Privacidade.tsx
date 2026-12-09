@@ -42,7 +42,8 @@ export default function Privacidade({ cliente, aoAceitar }: Props) {
       <p>
         Seu nome, seu e-mail, sua ficha de treino, as anotações de carga que você
         escreve, a data do seu aceite e registros técnicos de acesso (data de
-        login, endereço IP). No futuro, vídeos e conversas, com um aviso próprio antes.
+        login, endereço IP). Os vídeos que você enviar ao professor (sua imagem e a
+        observação), se você autorizar. No futuro, conversas, com um aviso próprio antes.
       </p>
       <h2>Para quê</h2>
       <p>
@@ -61,7 +62,7 @@ export default function Privacidade({ cliente, aoAceitar }: Props) {
         abrir no seu celular.
       </p>
       <p>
-        Os vídeos do app ficam no Bunny (bunny.net), que guarda e entrega os
+        Os vídeos do app, inclusive os que você envia ao professor, ficam no Bunny (bunny.net), que guarda e entrega os
         vídeos a partir da Alemanha, com cópias em São Paulo, Estados Unidos e
         Singapura. Ao assistir, o Bunny recebe dados técnicos de acesso (como
         endereço IP).
