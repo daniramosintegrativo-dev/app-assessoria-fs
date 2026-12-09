@@ -27,6 +27,14 @@ type Opcoes = {
   // Vídeos enviados por alunos (a tela filtra por aluno_id). falhaVideosAluno: ler devolve erro.
   videosAluno?: VideoAluno[]
   falhaVideosAluno?: boolean
+  // Página de abdominais (texto) e etapas por aluno (alunoId -> etapa).
+  // falhaAbdominais: gravar devolve erro; semEfeitoAbdominais: gravar não afeta linha;
+  // falhaConsultaAbdominais: ler devolve erro.
+  abdominais?: string
+  etapas?: Record<string, string>
+  falhaAbdominais?: boolean
+  semEfeitoAbdominais?: boolean
+  falhaConsultaAbdominais?: boolean
 }
 
 // Cliente do Supabase de mentira, só com o que o app usa.
@@ -47,7 +55,13 @@ export function criarClienteFalso({
   semEfeitoVideos = false,
   videosAluno = [],
   falhaVideosAluno = false,
+  abdominais = '',
+  etapas = {},
+  falhaAbdominais = false,
+  semEfeitoAbdominais = false,
+  falhaConsultaAbdominais = false,
 }: Opcoes = {}) {
+  const pagina = { texto: abdominais }
   const sessaoAtual = sessao ? { user: { id: 'u1', email: 'a@x.com' } } : null
   const falso = {
     auth: {
@@ -66,6 +80,10 @@ export function criarClienteFalso({
         ? tabelaVideosFalsa(videos, falhaVideos, semEfeitoVideos)
         : tabela === 'videos_aluno'
         ? tabelaVideosAlunoFalsa(videosAluno, falhaVideosAluno)
+        : tabela === 'abdominais'
+        ? tabelaAbdominaisFalsa(pagina, falhaAbdominais, semEfeitoAbdominais, falhaConsultaAbdominais)
+        : tabela === 'etapas_abdominais'
+        ? tabelaEtapasFalsa(etapas, falhaAbdominais, semEfeitoAbdominais, falhaConsultaAbdominais)
         : {
             select: () => ({
               eq: () => ({
@@ -197,4 +215,57 @@ function tabelaVideosAlunoFalsa(guardados: VideoAluno[], falha: boolean) {
     then: (ok: (r: ReturnType<typeof executar>) => unknown) => Promise.resolve(executar()).then(ok),
   }
   return { select: () => api }
+}
+
+// Tabela abdominais de mentira: uma linha só (id 1). select devolve a lista de
+// uma linha; update com .select() devolve a linha afetada (vazio se nenhuma).
+function tabelaAbdominaisFalsa(pagina: { texto: string }, falha: boolean, semEfeito: boolean, falhaLeitura: boolean) {
+  const consulta = (operacao: 'select' | 'update', dados?: Record<string, unknown>) => {
+    const executar = () => {
+      if (operacao === 'select') return falhaLeitura ? { data: null, error: { message: 'falhou' } } : { data: [{ texto: pagina.texto }], error: null }
+      if (falha) return { data: null, error: { message: 'falhou' } }
+      if (semEfeito) return { data: [], error: null }
+      pagina.texto = dados!.texto as string
+      return { data: [{ id: 1 }], error: null }
+    }
+    const api = {
+      eq: () => api,
+      select: () => api,
+      then: (ok: (r: ReturnType<typeof executar>) => unknown) => Promise.resolve(executar()).then(ok),
+    }
+    return api
+  }
+  return {
+    select: () => consulta('select'),
+    update: (dados: Record<string, unknown>) => consulta('update', dados),
+  }
+}
+
+// Tabela etapas_abdominais de mentira: select filtrado por aluno_id (vazio se
+// não há linha) e upsert (cria ou troca a etapa do aluno).
+function tabelaEtapasFalsa(etapas: Record<string, string>, falha: boolean, semEfeito: boolean, falhaLeitura: boolean) {
+  const consulta = (operacao: 'select' | 'upsert', dados?: Record<string, unknown>) => {
+    const filtros: Record<string, unknown> = {}
+    const executar = () => {
+      if (operacao === 'select') {
+        if (falhaLeitura) return { data: null, error: { message: 'falhou' } }
+        const id = filtros.aluno_id as string
+        return { data: id in etapas ? [{ etapa: etapas[id] }] : [], error: null }
+      }
+      if (falha) return { data: null, error: { message: 'falhou' } }
+      if (semEfeito) return { data: [], error: null }
+      etapas[dados!.aluno_id as string] = dados!.etapa as string
+      return { data: [{ aluno_id: dados!.aluno_id }], error: null }
+    }
+    const api = {
+      eq: (coluna: string, valor: unknown) => ((filtros[coluna] = valor), api),
+      select: () => api,
+      then: (ok: (r: ReturnType<typeof executar>) => unknown) => Promise.resolve(executar()).then(ok),
+    }
+    return api
+  }
+  return {
+    select: () => consulta('select'),
+    upsert: (dados: Record<string, unknown>) => consulta('upsert', dados),
+  }
 }
