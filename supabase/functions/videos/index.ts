@@ -11,7 +11,7 @@
 // recebe apenas assinaturas e links que expiram.
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2.117.3'
 import { criarBunny } from '../_shared/bunny.ts'
-import { removerVideo, sincronizarStatus, varrerPendentes, type ResultadoSincronia } from '../_shared/operacoes.ts'
+import { apagarTudoDoAluno, conferirDestinoResposta, removerVideo, sincronizarStatus, varrerPendentes, type ResultadoSincronia } from '../_shared/operacoes.ts'
 import {
   ACOES_ALUNO,
   assinaturaUpload,
@@ -152,17 +152,11 @@ Deno.serve(async (req) => {
     }
 
     if (pedido.acao === 'aluno_revogar_imagem') {
-      // Apaga TODOS os vídeos do aluno (Bunny e banco), tira a autorização e confere
+      // Apaga TODOS os vídeos do aluno e as respostas do professor ligadas a eles (Bunny e banco), tira a autorização e confere
       // de novo (um envio em andamento não pode escapar). Falhou: não retira.
       const api = abrirBunny('feedback')
       if (!api) return responder({ erro: 'Servidor mal configurado.' }, 500)
-      const apagarTodos = async () => {
-        const { data } = await admin.from('videos_aluno').select('id, bunny_video_id').eq('aluno_id', usuarioId)
-        for (const v of data ?? []) {
-          if (!(await removerVideo(admin, api.bunny, 'videos_aluno', v.id, v.bunny_video_id))) return false
-        }
-        return true
-      }
+      const apagarTodos = () => apagarTudoDoAluno(admin, api.bunny, usuarioId)
       if (!(await apagarTodos())) return responder({ erro: 'Não foi possível apagar os vídeos.' }, 500)
       const { error } = await cliente.rpc('revogar_imagem')
       if (error) return responder({ erro: 'Não foi possível retirar a autorização.' }, 500)
@@ -227,19 +221,11 @@ Deno.serve(async (req) => {
     }
 
     if (pedido.acao === 'professor_responder_upload') {
-      // O destinatário precisa ser perfil de aluno e o vídeo ligado, dele (o banco
-      // também confere por gatilho).
-      const { data: destino } = await admin.from('perfis').select('papel').eq('id', pedido.aluno_id).maybeSingle()
-      if (destino?.papel !== 'aluno') return responder({ erro: 'Aluno não encontrado.' }, 404)
-      if (pedido.video_aluno_id) {
-        const { data: ligado } = await admin
-          .from('videos_aluno')
-          .select('id')
-          .eq('id', pedido.video_aluno_id)
-          .eq('aluno_id', pedido.aluno_id)
-          .maybeSingle()
-        if (!ligado) return responder({ erro: 'Vídeo do aluno não encontrado.' }, 404)
-      }
+      // O destinatário precisa ser aluno ATIVO e o vídeo ligado, dele (o banco também
+      // confere o vínculo por gatilho).
+      const destino = await conferirDestinoResposta(admin, pedido.aluno_id, pedido.video_aluno_id)
+      if (destino === 'aluno') return responder({ erro: 'Aluno não encontrado.' }, 404)
+      if (destino === 'video') return responder({ erro: 'Vídeo do aluno não encontrado.' }, 404)
       const api = abrirBunny('feedback')
       if (!api) return responder({ erro: 'Servidor mal configurado.' }, 500)
       // O id nasce aqui para o título do Bunny (sem dados pessoais) usar o começo dele.

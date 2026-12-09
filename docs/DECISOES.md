@@ -200,5 +200,7 @@ o vídeo dele, a resposta continua e passa a aparecer como avulsa. Limites do
 professor (4 GB); a varredura apaga resposta que não ficou pronta em 6 h, sempre
 consultando o Bunny antes. O aviso geral de privacidade passou à
 versão 2026-12-10 e cita os vídeos e comentários que o professor envia ao aluno
-(todo aluno aceita de novo, D16). Pendência em `docs/SUPABASE.md`: apagar também
+(todo aluno aceita de novo, D16). Se o aluno retirar a autorização de imagem, as
+respostas ligadas a vídeos dele também são apagadas; respostas avulsas não devem
+usar a imagem do aluno (ficam). O professor só responde a aluno ativo. Pendência em `docs/SUPABASE.md`: apagar também
 as respostas no Bunny ao excluir perfil (issue 18).

@@ -255,7 +255,7 @@ Ações do aluno (issue 12, biblioteca `feedback`, tabela `videos_aluno`):
 Ações do professor para responder em vídeo (issue 13, D20; biblioteca `feedback`,
 tabela `respostas_professor`):
 - `professor_responder_upload {aluno_id, video_aluno_id?, comentario}`: só
-  professor ativo. Confere que `aluno_id` é perfil de aluno e, se houver
+  professor ativo. Confere que `aluno_id` é perfil de aluno ATIVO e, se houver
   `video_aluno_id`, que o vídeo é desse aluno (o banco também recusa por
   gatilho); cria no Bunny com título `resposta-<8 primeiros do id>-<data>` (sem
   dados pessoais), grava a linha e devolve a assinatura TUS de 3 h. Se gravar a
@@ -266,6 +266,16 @@ tabela `respostas_professor`):
 - `assistir_resposta {id}` (professor ou aluno destinatário): lê a linha com o
   cliente do usuário (o RLS decide), exige pronto e devolve o link do player da
   biblioteca feedback (2 h).
+- `aluno_revogar_imagem` também apaga (Bunny e banco) as respostas do professor
+  LIGADAS a vídeos do aluno, antes de apagar os vídeos dele; respostas avulsas
+  ficam (por isso o professor não deve usar a imagem do aluno nelas).
+- Se o Bunny responder 404 ao consultar um vídeo (`obterVideo` devolve null), a
+  linha é apagada (o arquivo já não existe; motivo `falha`). Qualquer outro erro do
+  Bunny (rede, 401, 429, 5xx) não apaga nada. A varredura vai dos mais antigos e
+  reserva pelo menos 1 vaga das 5 para cada tabela.
+- A trava de papel de cada ação é `podeExecutar` (`_shared/videos.ts`, testada
+  para todas as ações): ações do professor só para professor, do aluno só para
+  aluno ativo, assistir liberada (o RLS decide).
 - O aluno não apaga resposta. Se ele apagar o vídeo dele, a resposta continua
   (`video_aluno_id` vira nulo e ela passa a aparecer como avulsa).
 - Webhook (`bunny-webhook`): na biblioteca feedback procura o vídeo em

@@ -25,6 +25,47 @@ export async function removerVideo(admin: ClienteServico, bunny: Bunny, tabela: 
   return !error
 }
 
+// Retirar a autorização de imagem: apaga (Bunny e banco) as respostas do professor
+// LIGADAS a vídeos do aluno e depois os vídeos dele. A ordem importa: apagar o vídeo
+// antes soltaria o vínculo (video_aluno_id vira nulo) e a resposta, que mostra a
+// imagem dele, ficaria como avulsa. Respostas avulsas ficam (não usam a imagem do aluno).
+export async function apagarTudoDoAluno(admin: ClienteServico, bunny: Bunny, alunoId: string): Promise<boolean> {
+  const { data: respostas } = await admin
+    .from('respostas_professor')
+    .select('id, bunny_video_id, video_aluno_id')
+    .eq('aluno_id', alunoId)
+  for (const r of (respostas ?? []) as { id: string; bunny_video_id: string; video_aluno_id: string | null }[]) {
+    if (r.video_aluno_id === null) continue
+    if (!(await removerVideo(admin, bunny, 'respostas_professor', r.id, r.bunny_video_id))) return false
+  }
+  const { data: videos } = await admin.from('videos_aluno').select('id, bunny_video_id').eq('aluno_id', alunoId)
+  for (const v of (videos ?? []) as { id: string; bunny_video_id: string }[]) {
+    if (!(await removerVideo(admin, bunny, 'videos_aluno', v.id, v.bunny_video_id))) return false
+  }
+  return true
+}
+
+// Para quem o professor pode enviar uma resposta: perfil de ALUNO ATIVO e, se a
+// resposta for ligada, vídeo que seja DESSE aluno ('aluno' / 'video' = recusado).
+export async function conferirDestinoResposta(
+  admin: ClienteServico,
+  alunoId: string,
+  videoAlunoId: string | null,
+): Promise<'ok' | 'aluno' | 'video'> {
+  const { data: destino } = await admin.from('perfis').select('papel, ativo').eq('id', alunoId).maybeSingle()
+  if (destino?.papel !== 'aluno' || destino.ativo !== true) return 'aluno'
+  if (videoAlunoId) {
+    const { data: ligado } = await admin
+      .from('videos_aluno')
+      .select('id')
+      .eq('id', videoAlunoId)
+      .eq('aluno_id', alunoId)
+      .maybeSingle()
+    if (!ligado) return 'video'
+  }
+  return 'ok'
+}
+
 export type ResultadoSincronia =
   | { apagado: true; motivo: 'grande_demais' | 'longo_demais' | 'falha' }
   | { pronto: boolean; duracao_segundos: number | null }

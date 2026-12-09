@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { varrerPendentes, removerVideo, sincronizarStatus, processarAviso, processarWebhook, segredoConfere } from './operacoes.ts'
+import { apagarTudoDoAluno, conferirDestinoResposta, varrerPendentes, removerVideo, sincronizarStatus, processarAviso, processarWebhook, segredoConfere } from './operacoes.ts'
 import { LIMITE_ALUNO } from './videos.ts'
 
 type Linha = Record<string, unknown>
@@ -341,5 +341,67 @@ describe('processarWebhook (só trabalha com o segredo certo)', () => {
     await m.rodar()
     expect(m.bunny.obterVideo).toHaveBeenCalledWith(ID)
     expect(m.dados.videos_aluno[0].pronto).toBe(true)
+  })
+})
+
+describe('apagarTudoDoAluno (retirar a autorização de imagem)', () => {
+  const dadosBase = () => ({
+    videos_aluno: [
+      { id: 'v1', aluno_id: 'u1', bunny_video_id: 'bv1' },
+      { id: 'v2', aluno_id: 'u2', bunny_video_id: 'bv2' },
+    ],
+    respostas_professor: [
+      { id: 'r1', aluno_id: 'u1', video_aluno_id: 'v1', bunny_video_id: 'br1' }, // ligada ao vídeo dele
+      { id: 'r2', aluno_id: 'u1', video_aluno_id: null, bunny_video_id: 'br2' }, // avulsa: não usa a imagem dele
+      { id: 'r3', aluno_id: 'u2', video_aluno_id: 'v2', bunny_video_id: 'br3' }, // de outro aluno
+    ],
+  })
+
+  it('apaga (Bunny e banco) os vídeos dele e as respostas LIGADAS; avulsas e de outros ficam', async () => {
+    const { admin, dados } = criarAdminFalso(dadosBase())
+    const bunny = bunnyFalso()
+    expect(await apagarTudoDoAluno(admin, bunny, 'u1')).toBe(true)
+    expect(dados.videos_aluno.map((l) => l.id)).toEqual(['v2'])
+    expect(dados.respostas_professor.map((l) => l.id)).toEqual(['r2', 'r3'])
+    expect(bunny.apagarVideo.mock.calls.map((c) => c[0]).sort()).toEqual(['br1', 'bv1'])
+  })
+
+  it('as respostas ligadas saem ANTES dos vídeos (senão o vínculo some e elas virariam avulsas)', async () => {
+    const { admin, registro } = criarAdminFalso(dadosBase())
+    await apagarTudoDoAluno(admin, bunnyFalso(), 'u1')
+    expect(registro).toEqual(['delete respostas_professor', 'delete videos_aluno'])
+  })
+
+  it('se algo falhar ao apagar, devolve false', async () => {
+    const { admin } = criarAdminFalso(dadosBase(), true)
+    expect(await apagarTudoDoAluno(admin, bunnyFalso(), 'u1')).toBe(false)
+  })
+})
+
+describe('conferirDestinoResposta (para quem o professor pode responder)', () => {
+  const base = () => ({
+    perfis: [
+      { id: 'u1', papel: 'aluno', ativo: true },
+      { id: 'u2', papel: 'aluno', ativo: false },
+      { id: 'p1', papel: 'professor', ativo: true },
+    ],
+    videos_aluno: [{ id: 'v1', aluno_id: 'u1' }, { id: 'v9', aluno_id: 'u2' }],
+  })
+
+  it('aluno ativo, avulsa ou com vídeo dele: ok', async () => {
+    const { admin } = criarAdminFalso(base())
+    expect(await conferirDestinoResposta(admin, 'u1', null)).toBe('ok')
+    expect(await conferirDestinoResposta(admin, 'u1', 'v1')).toBe('ok')
+  })
+
+  it('aluno desativado, professor ou perfil inexistente: recusa o aluno', async () => {
+    const { admin } = criarAdminFalso(base())
+    for (const id of ['u2', 'p1', 'nao-existe']) expect(await conferirDestinoResposta(admin, id, null)).toBe('aluno')
+  })
+
+  it('vídeo de outro aluno ou inexistente: recusa o vídeo', async () => {
+    const { admin } = criarAdminFalso(base())
+    expect(await conferirDestinoResposta(admin, 'u1', 'v9')).toBe('video')
+    expect(await conferirDestinoResposta(admin, 'u1', 'sumiu')).toBe('video')
   })
 })

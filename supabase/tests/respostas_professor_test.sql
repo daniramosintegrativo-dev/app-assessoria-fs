@@ -86,6 +86,12 @@ end $$;
 set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000004f1"}';
 do $$ begin
   begin
+    insert into public.respostas_professor (aluno_id, bunny_video_id)
+      values (auth.uid(), gen_random_uuid());
+    raise exception 'aluno não deveria inserir';
+  exception when insufficient_privilege then null;
+  end;
+  begin
     update public.respostas_professor set comentario = 'x';
     raise exception 'aluno não deveria atualizar';
   exception when insufficient_privilege then null;
@@ -184,8 +190,8 @@ do $$ begin
 end $$;
 
 -- Limpeza do que este teste semeou.
-delete from public.respostas_professor;
-delete from public.videos_aluno;
+delete from public.respostas_professor where aluno_id::text like '00000000-0000-0000-0000-0000000004f%';
+delete from public.videos_aluno where aluno_id::text like '00000000-0000-0000-0000-0000000004f%';
 delete from auth.users where id::text like '00000000-0000-0000-0000-0000000004f%';
 
 select 'OK: testes de respostas_professor passaram' as resultado;
