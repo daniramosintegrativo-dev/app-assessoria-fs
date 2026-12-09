@@ -168,7 +168,7 @@ set role authenticated;
 set request.jwt.claims = '{"sub":"00000000-0000-0000-0000-0000000003a0"}';
 insert into public.etapas_abdominais (aluno_id, etapa)
   values ('00000000-0000-0000-0000-0000000003a1', 'duplicada')
-  on conflict (aluno_id) do update set etapa = excluded.etapa;
+  on conflict (aluno_id) do update set aluno_id = excluded.aluno_id, etapa = excluded.etapa;
 do $$ begin
   assert (select etapa from public.etapas_abdominais
     where aluno_id = '00000000-0000-0000-0000-0000000003a1') = 'duplicada', 'upsert do professor';
@@ -181,6 +181,12 @@ update public.etapas_abdominais set etapa = 'etapa 3' where aluno_id = '00000000
 do $$ begin
   assert (select etapa from public.etapas_abdominais
     where aluno_id = '00000000-0000-0000-0000-0000000003a2') = 'etapa 3', 'professor edita etapa';
+  begin
+    update public.etapas_abdominais set aluno_id = '00000000-0000-0000-0000-0000000003a0'
+      where aluno_id = '00000000-0000-0000-0000-0000000003a2';
+    raise exception 'apontar a etapa para professor deveria ser recusado';
+  exception when insufficient_privilege then null;
+  end;
   begin
     insert into public.etapas_abdominais (aluno_id, etapa)
       values ('00000000-0000-0000-0000-0000000003a0', 'prof');

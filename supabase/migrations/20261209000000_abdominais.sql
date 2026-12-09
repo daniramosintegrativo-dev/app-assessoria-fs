@@ -35,7 +35,9 @@ alter table public.etapas_abdominais enable row level security;
 revoke all on table public.etapas_abdominais from anon, authenticated;
 grant all on table public.etapas_abdominais to service_role;
 grant select, insert on table public.etapas_abdominais to authenticated;
-grant update (etapa) on table public.etapas_abdominais to authenticated;
+-- aluno_id entra no update porque o upsert do app (insert ... on conflict do
+-- update) regrava a chave; a política abaixo garante que segue sendo de aluno.
+grant update (aluno_id, etapa) on table public.etapas_abdominais to authenticated;
 
 -- Renova a data a cada edição (o app não consegue gravar atualizado_em).
 -- Uma função só serve às duas tabelas.
@@ -89,4 +91,4 @@ create policy "etapas_abdominais: só professor edita"
   on public.etapas_abdominais for update
   to authenticated
   using ((select public.e_professor()))
-  with check ((select public.e_professor()));
+  with check (public.e_perfil_aluno(aluno_id));
