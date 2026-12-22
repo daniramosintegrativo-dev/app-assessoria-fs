@@ -55,3 +55,25 @@ sombras. Registrar aqui em tabela quando decidido.
 - **DP6 — Tema padrão:** abrir no claro ou no escuro?
 - **DP7 — Fotos:** usará fotos próprias dele treinando/dos alunos, ou o
   app será só tipografia e ícones?
+
+## Visual atual (Proposta B, 2026-12-17)
+
+Linhas finas, muito respiro e tipografia leve. Fonte Poppins (300, 400, 500,
+600), hospedada no próprio app via `@fontsource/poppins` (funciona offline).
+
+| Token | Valor | Uso |
+|---|---|---|
+| `--tinta` | `#171c1c` | texto |
+| `--suave` | `#5f6368` | texto secundário |
+| `--linha` | `#ececec` | bordas de 1px |
+| `--fundo` | `#fafaf8` | fundo da página |
+| `--marinho` | `#0b1a2e` | botão principal, capa |
+| `--laranja` | `#e7612e` | detalhes (não vai em texto) |
+| `--indigo` | `#8c82eb` | foco e destaques |
+| `--indigo-forte` | `#5b50c9` | texto/foco sobre claro (contraste AA) |
+
+- Cabeçalho: pílula flutuante fixa no topo, com desfoque.
+- Capa: o título (h1) de cada tela, cantos de 24px e degradê índigo/marinho.
+- Abas: controle segmentado (aba ativa branca, com sombra leve).
+- Cartões brancos com borda de 1px e cantos de 20px; botões em pílula.
+- Campos com cantos de 16px e anel índigo no foco; toque mínimo de 44/48px.

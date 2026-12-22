@@ -1,3 +1,6 @@
+/* Visual atual (Proposta B): linhas finas, muito respiro, tipografia leve. */
+
+/* Entrada: login e mensagens de tela cheia */
 .inicio {
   min-height: 100dvh;
   display: flex;
@@ -7,81 +10,120 @@
   gap: var(--espaco);
   padding: var(--espaco);
   text-align: center;
-  border-top: 4px solid var(--cor-laranja);
 }
 
 .inicio__logo {
-  width: min(240px, 60vw);
+  width: min(160px, 45vw);
   height: auto;
-  border-radius: var(--raio);
-  border: var(--borda-fina) solid var(--cor-indigo);
+  border-radius: 50%;
+  box-shadow: var(--sombra);
 }
 
 .inicio__titulo {
-  margin: 0;
-  font-size: 1.75rem;
+  margin: 0 0 8px;
+  font-size: 1.5rem;
+  font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--cor-marinho);
-  padding-bottom: 8px;
-  border-bottom: var(--borda-fina) solid var(--cor-laranja);
+  color: var(--marinho);
 }
 
-.inicio__texto {
-  margin: 0;
-  max-width: 32ch;
-  color: var(--cor-texto-secundario);
-}
-
-/* Telas de quem está logado */
+/* Cabeçalho: pílula flutuante */
 .topo {
+  position: sticky;
+  top: 10px;
+  z-index: 10;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 8px var(--espaco);
-  border-top: 4px solid var(--cor-laranja);
-  border-bottom: var(--borda-fina) solid var(--cor-indigo);
+  gap: 8px;
+  margin: 10px 12px 0;
+  padding: 8px 10px 8px 12px;
+  background: rgba(255, 255, 255, 0.92);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  border-radius: 999px;
+  box-shadow: var(--sombra);
 }
 
 .topo img {
-  border-radius: var(--raio);
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
 }
 
 .topo__nome {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8rem;
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 
+.topo .botao {
+  min-height: 44px;
+  padding: 0 14px;
+  font-size: 0.85rem;
+  font-weight: 400;
+  color: var(--suave);
+  background: #f1f1ef;
+  border: 0;
+}
+
 .conteudo {
   max-width: 560px;
   margin: 0 auto;
-  padding: var(--espaco);
+  padding: 0 20px 32px;
 }
 
+/* Capa: o título de cada painel */
 .painel h1 {
-  margin: 0 0 8px;
-  font-size: 1.5rem;
+  margin: 16px -8px 8px;
+  padding: 28px 22px;
+  font-size: 2rem;
+  font-weight: 300;
+  line-height: 1.15;
+  color: #ffffff;
+  background: radial-gradient(120% 120% at 100% 0%, #3a2f7a 0%, #0b1a2e 60%);
+  border-radius: 24px;
+  overflow-wrap: anywhere;
+}
+
+.painel h1 + .botao {
+  margin-top: 8px;
 }
 
 .painel h2 {
-  margin: 24px 0 8px;
-  font-size: 1.15rem;
-  padding-bottom: 4px;
-  border-bottom: var(--borda-fina) solid var(--cor-laranja);
+  margin: 32px 0 14px;
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+
+.painel h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.painel p,
+.painel li {
+  font-weight: 300;
 }
 
 .texto-secundario {
   margin: 0;
-  color: var(--cor-texto-secundario);
+  font-weight: 300;
+  color: var(--suave);
 }
 
 /* Formulários e botões: toque mínimo de 48px */
 .formulario {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
   width: min(100%, 360px);
   text-align: left;
 }
@@ -93,42 +135,62 @@
 .campo {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  font-weight: 600;
+  gap: 6px;
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: var(--suave);
 }
 
-.campo input {
+.campo input,
+.campo textarea,
+.campo select {
   min-height: 48px;
-  padding: 0 12px;
+  padding: 0 16px;
   font: inherit;
-  color: var(--cor-texto);
-  background: var(--cor-superficie);
-  border: var(--borda-fina) solid var(--cor-indigo);
-  border-radius: var(--raio);
+  font-size: 1rem;
+  font-weight: 400;
+  color: var(--tinta);
+  background: #ffffff;
+  border: 1px solid var(--linha);
+  border-radius: 16px;
+}
+
+.campo textarea,
+.campo .treino__texto {
+  padding: 14px 16px;
+  font-weight: 300;
 }
 
 .campo input:focus-visible,
+.campo textarea:focus-visible,
+.campo select:focus-visible,
+.treino__texto:focus-visible {
+  outline: none;
+  border-color: var(--indigo-forte);
+  box-shadow: 0 0 0 3px rgba(140, 130, 235, 0.35);
+}
+
 .botao:focus-visible {
-  outline: 2px solid var(--cor-laranja);
+  outline: 2px solid var(--indigo-forte);
   outline-offset: 2px;
 }
 
 .botao {
   min-height: 48px;
-  padding: 0 20px;
+  padding: 0 24px;
   font: inherit;
-  font-weight: 600;
+  font-weight: 500;
   color: #ffffff;
-  background: var(--cor-marinho);
-  border: var(--borda-fina) solid var(--cor-laranja);
-  border-radius: var(--raio);
+  background: var(--marinho);
+  border: 1px solid var(--marinho);
+  border-radius: 999px;
   cursor: pointer;
 }
 
 .botao--leve {
-  color: var(--cor-marinho);
-  background: var(--cor-superficie);
-  border-color: var(--cor-indigo);
+  color: var(--tinta);
+  background: transparent;
+  border-color: #dcdcda;
 }
 
 .botao:disabled {
@@ -138,24 +200,30 @@
 
 .erro {
   margin: 0;
-  padding: 8px 12px;
+  padding: 10px 14px;
+  font-size: 0.9rem;
+  font-weight: 400;
   color: #9b1c1c;
-  border: var(--borda-fina) solid #9b1c1c;
-  border-radius: var(--raio);
+  background: #fff5f5;
+  border: 1px solid #f1c9c9;
+  border-radius: 14px;
 }
 
 .linha {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
 }
 
 /* Senha provisória (aparece uma vez) */
 .senha-caixa {
   margin: 16px 0;
-  padding: var(--espaco);
-  border: var(--borda-fina) solid var(--cor-laranja);
-  border-radius: var(--raio);
+  padding: 20px;
+  background: #ffffff;
+  border: 1px solid var(--linha);
+  border-left: 3px solid var(--laranja);
+  border-radius: 20px;
 }
 
 .senha-caixa p {
@@ -170,25 +238,31 @@
   user-select: all;
 }
 
-/* Lista de alunos */
+/* Lista de alunos e demais listas: cartões brancos */
 .lista {
   list-style: none;
   margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .lista__item {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px;
-  border: var(--borda-fina) solid var(--cor-indigo);
-  border-radius: var(--raio);
+  padding: 16px 18px;
+  background: #ffffff;
+  border: 1px solid var(--linha);
+  border-radius: 20px;
   overflow-wrap: anywhere;
+}
+
+.lista__item strong {
+  font-weight: 600;
 }
 
 /* Ficha de treinos: bloco de notas, letra legível */
@@ -196,69 +270,73 @@
   margin: 16px 0;
 }
 
-.treino__texto {
+.campo .treino__texto {
   min-height: 12rem;
-  padding: 12px;
-  font: inherit;
-  line-height: 1.5;
-  color: var(--cor-texto);
-  background: var(--cor-superficie);
-  border: var(--borda-fina) solid var(--cor-indigo);
-  border-radius: var(--raio);
+  line-height: 1.75;
   resize: vertical;
 }
 
-.treino__texto:focus-visible {
-  outline: 2px solid var(--cor-laranja);
-  outline-offset: 2px;
-}
-
-/* Ficha do aluno: abas grandes e texto legível a um braço de distância */
+/* Ficha do aluno: abas em controle segmentado */
 .abas {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
   margin: 16px 0;
+  padding: 4px;
+  background: #f1f1ef;
+  border-radius: 999px;
+  overflow-x: auto;
 }
 
 .botao--aba {
-  flex: 1 1 0;
-  min-width: 96px;
-  min-height: 48px;
-  color: var(--cor-marinho);
-  background: var(--cor-superficie);
-  border-color: var(--cor-indigo);
+  flex: 1 0 auto;
+  min-width: 88px;
+  min-height: 44px;
+  padding: 0 14px;
+  font-weight: 400;
+  color: var(--suave);
+  background: transparent;
+  border: 0;
 }
 
 .botao--aba[aria-selected='true'] {
-  color: #ffffff;
-  background: var(--cor-marinho);
-  border-color: var(--cor-laranja);
+  font-weight: 500;
+  color: var(--tinta);
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(23, 28, 28, 0.08);
 }
 
 .ficha-texto {
   overflow-wrap: anywhere;
-  font-size: 1.25rem;
-  line-height: 1.6;
-  color: var(--cor-texto);
-  background: var(--cor-superficie);
-  border: var(--borda-fina) solid var(--cor-indigo);
-  border-radius: var(--raio);
-  padding: 16px;
+  padding: 22px;
+  font-size: 1.1rem;
+  font-weight: 300;
+  line-height: 1.75;
+  color: var(--tinta);
+  background: #ffffff;
+  border: 1px solid var(--linha);
+  border-radius: 20px;
 }
 
 /* Faixa de nova versão: fixa no rodapé, discreta */
 .aviso-versao {
   position: fixed;
-  inset: auto 0 0 0;
+  inset: auto 12px 12px 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 8px var(--espaco);
+  padding: 8px 8px 8px 20px;
   color: #ffffff;
-  background: var(--cor-marinho);
-  border-top: 2px solid var(--cor-laranja);
+  background: var(--marinho);
+  border-radius: 999px;
+  box-shadow: var(--sombra);
+}
+
+.aviso-versao .botao {
+  min-height: 44px;
+  color: var(--tinta);
+  background: #ffffff;
+  border-color: #ffffff;
 }
 
 /* Anotações de carga: diário do aluno (lista por data) */
@@ -279,49 +357,43 @@
 }
 
 .anotacao {
-  padding: 12px;
-  margin-bottom: 12px;
-  background: var(--cor-superficie);
-  border: var(--borda-fina) solid var(--cor-indigo);
-  border-radius: var(--raio);
+  padding: 14px 16px;
+  margin-bottom: 10px;
+  background: #ffffff;
+  border: 1px solid var(--linha);
+  border-radius: 16px;
+}
+
+.anotacao strong {
+  font-size: 0.85rem;
+  font-weight: 400;
+  color: var(--suave);
 }
 
 .anotacao__texto {
-  margin: 8px 0;
+  margin: 6px 0 8px;
   overflow-wrap: anywhere;
-  line-height: 1.5;
+  font-weight: 300;
+  line-height: 1.6;
 }
 
-/* Vídeos: barra de envio, player 16:9 e campos de texto/lista */
-.campo textarea,
-.campo select {
-  padding: 12px;
-  font: inherit;
-  color: var(--cor-texto);
-  background: var(--cor-superficie);
-  border: var(--borda-fina) solid var(--cor-indigo);
-  border-radius: var(--raio);
-}
-
-.campo select {
-  min-height: 48px;
-}
-
+/* Vídeos: barra de envio, player 16:9 e listas */
 .lista__item--coluna {
   flex-direction: column;
   align-items: stretch;
 }
 
 .barra {
-  height: 16px;
+  height: 8px;
   overflow: hidden;
-  border: var(--borda-fina) solid var(--cor-indigo);
-  border-radius: var(--raio);
+  background: #f1f1ef;
+  border-radius: 999px;
 }
 
 .barra__cheia {
   height: 100%;
-  background: var(--cor-laranja);
+  background: var(--indigo-forte);
+  border-radius: 999px;
   transition: width 0.2s;
 }
 
@@ -335,7 +407,7 @@
   aspect-ratio: 16 / 9;
   margin-bottom: 8px;
   background: #000000;
-  border-radius: var(--raio);
+  border-radius: 20px;
   overflow: hidden;
 }
 
@@ -347,7 +419,6 @@
   border: 0;
 }
 
-
 /* Vídeos do aluno: cada vídeo é um botão grande */
 .video-botao {
   display: flex;
@@ -355,19 +426,34 @@
   align-items: flex-start;
   gap: 4px;
   width: 100%;
-  padding: 12px;
+  padding: 14px 18px;
   text-align: left;
   white-space: normal;
+  background: #ffffff;
+  border-radius: 20px;
 }
 
-/* Caixa de aviso com borda (autorização de imagem do aluno) */
+/* Caixa de aviso (autorização de imagem do aluno) */
 .caixa {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   margin: 12px 0;
-  padding: 16px;
-  background: var(--cor-superficie);
-  border: var(--borda-fina) solid var(--cor-indigo);
-  border-radius: var(--raio);
+  padding: 20px;
+  background: #ffffff;
+  border: 1px solid var(--linha);
+  border-radius: 20px;
+}
+
+.caixa p {
+  margin: 0;
+}
+
+.treino .linha,
+.painel .campo + .texto-secundario {
+  margin-top: 10px;
+}
+
+.painel .texto-secundario + .botao {
+  margin-top: 12px;
 }

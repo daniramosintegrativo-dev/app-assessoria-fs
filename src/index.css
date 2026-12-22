@@ -1,20 +1,32 @@
-/* Tokens de cor e forma (ver docs/DESIGN.md). Tema claro, bordas finas nas cores da logo. */
+/* Tokens de cor e forma (ver docs/DESIGN.md, "Visual atual"). */
 :root {
-  --cor-fundo: #ffffff;
-  --cor-superficie: #ffffff;
-  --cor-texto: #030b16;
-  --cor-texto-secundario: #4a5160;
-  --cor-marinho: #030b16;
-  --cor-laranja: #e7612e;
-  --cor-indigo: #8c82eb;
-  --borda-fina: 1px;
-  --raio: 8px;
+  --tinta: #171c1c;
+  --suave: #5f6368;
+  --linha: #ececec;
+  --fundo: #fafaf8;
+  --marinho: #0b1a2e;
+  --laranja: #e7612e;
+  --indigo: #8c82eb;
+  --indigo-forte: #5b50c9; /* texto e foco: contraste AA */
+  --sombra: 0 6px 24px rgba(23, 28, 28, 0.08);
   --espaco: 16px;
 
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  /* Nomes antigos, mantidos como apelidos. */
+  --cor-fundo: var(--fundo);
+  --cor-superficie: #ffffff;
+  --cor-texto: var(--tinta);
+  --cor-texto-secundario: var(--suave);
+  --cor-marinho: var(--marinho);
+  --cor-laranja: var(--laranja);
+  --cor-indigo: var(--indigo);
+  --borda-fina: 1px;
+  --raio: 16px;
+
+  font-family: Poppins, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-weight: 400;
   line-height: 1.5;
-  color: var(--cor-texto);
-  background: var(--cor-fundo);
+  color: var(--tinta);
+  background: var(--fundo);
   -webkit-font-smoothing: antialiased;
 }
 

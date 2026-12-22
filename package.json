@@ -13,6 +13,7 @@
     "build:function": "node scripts/build-function.mjs"
   },
   "dependencies": {
+    "@fontsource/poppins": "^5.3.1",
     "@supabase/supabase-js": "^2.117.3",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
